@@ -1,0 +1,54 @@
+# Sunny configuration template. Copy to config.toml (ignored by Git) and edit.
+# Never put a token, password or key in this file. Secrets live in
+# Windows Credential Manager (Surface) or systemd credentials (T14).
+
+[claude]
+# "subscription" uses the Claude Code login of the account Sunny runs as.
+# "api_key" is reserved for the future and is refused unless enabled here.
+auth = "subscription"
+default_model = "claude-sonnet-5-5"
+summary_model = "claude-haiku-5-5"
+hard_task_model = "claude-opus-5-5"
+
+[limits]
+# All caps are optional. 0 means no cap.
+agent_max_actions_per_task = 0
+agent_max_minutes_per_task = 0
+worker_max_turns_per_job = 0
+worker_max_minutes_per_job = 0
+worker_max_jobs_per_day = 0
+# These two always stay on.
+loop_detector_repeats = 5
+on_usage_limit = "pause_until_told"
+
+[agent]
+workspace = "C:\\AI-Workspace"
+ui_bind = "127.0.0.1"
+ui_port = 8080
+stop_hotkey = "ctrl+alt+shift+esc"
+log_retention_days = 30
+screenshot_retention_days = 7
+
+[mira_listener]
+enabled = true
+bind = "192.168.30.10"
+port = 8444
+allowed_client = "192.168.1.222"
+# Token name in Windows Credential Manager, not the token itself.
+token_credential = "sunny/mira-listener-token"
+
+[worker]
+url = "https://192.168.40.10:8443"
+# Token name in Windows Credential Manager, not the token itself.
+token_credential = "sunny/worker-token"
+# SHA-256 fingerprint of the worker's TLS certificate.
+tls_pin_sha256 = "REPLACE_WITH_CERTIFICATE_FINGERPRINT"
+poll_seconds = 15
+
+[worker_service]
+bind = "192.168.40.10"
+port = 8443
+allowed_client = "192.168.30.10"
+repos = ["johnnielsen0014/sunny", "johnnielsen0014/mira-agent", "johnnielsen0014/sunny-test"]
+base_dir = "/srv/sunny-worker"
+max_concurrent_jobs = 1

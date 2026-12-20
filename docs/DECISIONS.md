@@ -1,0 +1,50 @@
+# Sunny architecture decisions
+
+Each decision records what was chosen and why. Dates are when the owner confirmed it.
+
+## ADR-001: Sunny is a separate agent with its own repository (2026-12-21)
+**Decision:** Sunny lives in its own private repository and imports no Mira code. Mira's repository (`mira-agent`) is only a target the coding worker may change through pull requests.
+**Reason:** Sunny must be deployable independently of production Mira, and must never depend on Mira's Home Assistant, robotics or local-model services.
+
+## ADR-002: Claude only, through the owner's subscription (2026-12-21)
+**Decision:** Both machines run Claude through the Claude Agent SDK (Python), which runs the unmodified Claude Code binary signed in with the owner's own Claude account through Anthropic's login flow. No API key is used. Sunny never reads, copies or sends the login token, removes API-key variables from child processes, and refuses to start if Claude Code reports an API-key login.
+**Reason:** The owner requires subscription-only use.
+**Accepted risk:** Anthropic's documentation asks developers building products on the SDK to use API keys; this is personal use of the owner's own login, which the terms allow. Anthropic announced and then paused (June 2026) changes to SDK use on plans. Authentication is a configuration setting so a switch would need no code change. Usage limits are shared with the owner's other Claude use.
+
+## ADR-003: Computer use through Sunny's own tools (2026-12-21)
+**Decision:** Sunny gives Claude its own screenshot, click, type, key and scroll tools through the SDK, plus structured tools (UI Automation, Playwright, file system). All Claude Code built-in tools are removed on the Surface.
+**Reason:** The Messages API computer-use tool needs an API key (ADR-002). Own tools also let every action pass Sunny's policy gate and be verified.
+
+## ADR-004: Structured control first, vision second
+**Decision:** Prefer UI Automation (pywinauto) for Windows apps and Playwright for web pages; use screenshots and coordinate input only when structure is missing. Every action is followed by an observation that checks it worked.
+**Reason:** Coordinate-only automation is unreliable, and screenshots use more of the plan's limits.
+
+## ADR-005: Approvals enforced in code
+**Decision:** A policy gate in Sunny's code runs before every tool action. Approval is always required for installers and newly downloaded programs, anything that raises an administrator prompt, sending email or messages, purchases, deleting more than 20 files or anything outside the workspace, firewall or security changes, protected Git branches, merges and deployments. Banking is never allowed.
+**Reason:** Prompt instructions alone cannot be trusted against prompt injection.
+
+## ADR-006: Models (2026-12-21)
+**Decision:** Sonnet 5.5 by default for both parts, Haiku 5.5 for summaries, Opus 5.5 for coding tasks marked hard. Model IDs live in configuration.
+
+## ADR-007: No usage caps by default (2026-12-21)
+**Decision:** Step, turn, time and daily-job caps exist as settings but are off by default. When the plan's usage limit is reached, work pauses until the owner says continue. Two protections stay on: a loop detector (the same action five times with no change on screen pauses the task) and the emergency stop.
+
+## ADR-008: REST between machines, polled by the Surface
+**Decision:** The T14 worker exposes an authenticated HTTPS REST API on port 8443. The Surface submits jobs with an idempotency key and polls for status. MCP may wrap it later.
+**Reason:** Simplest protocol to secure, test and firewall; polling keeps the T14 from ever connecting to the Surface.
+
+## ADR-009: Remote Desktop from the Legion only (2026-12-21)
+**Decision:** The Legion (`192.168.1.222`) may open Remote Desktop to the Surface, signed in as `sunny-op`. Clipboard, drive and printer sharing are off. A scheduled task returns the session to the console on disconnect. The local screen locks while Remote Desktop is connected, which the owner accepts.
+
+## ADR-010: Mira may send requests to Sunny (2026-12-21)
+**Decision:** A Legion-only listener on port 8444 of the Surface, with its own token, accepts requests from production Mira. They are tagged as coming from Mira and get the same approvals, shown in Sunny's UI. Mira treats Sunny's replies as untrusted and never acts on Home Assistant because of them without its usual confirmation.
+
+## ADR-011: Mira UI testing on the Surface (2026-12-21)
+**Decision:** Mira gains a scripted test backend (no model needed). Sunny can run a Mira branch's web UI on the Surface with voice, Home Assistant and robot features off, test it with Playwright and return results to the coding job.
+
+## ADR-012: Network isolation on the gateway (2026-12-21)
+**Decision:** VLAN 30 (AI-Windows, `192.168.30.0/24`) for the Surface and VLAN 40 (AI-Linux, `192.168.40.0/24`) for the T14, isolated with the USG-3P's legacy LAN In and LAN Local rules. See `NETWORK.md`.
+**Reason:** The USG-3P does not offer the zone-based firewall. It is end-of-life, so a gateway upgrade belongs on the roadmap.
+
+## ADR-013: Branch protection (2026-12-21)
+**Decision:** GitHub Pro, with a ruleset on `main` in each repository: pull requests required, force pushes and deletion blocked, tests required. The worker uses a fine-grained token limited to the repositories it may change.
