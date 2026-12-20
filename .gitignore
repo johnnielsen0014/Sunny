@@ -18,3 +18,4 @@ __pycache__/
 *.sqlite
 logs/
 screenshots/
+*.egg-info/
