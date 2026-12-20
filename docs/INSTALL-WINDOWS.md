@@ -1,0 +1,117 @@
+# Surface baseline (milestone M2)
+
+These steps prepare the Surface Book 2 for Sunny. Every command is one line. Run them in **Windows PowerShell as Administrator** on your own admin account unless a step says "as sunny-op". Paste each command's output back into the thread if anything fails.
+
+Before you start: the Surface is cabled to Flex Mini port 3 and has fixed IP `192.168.30.10` (see `NETWORK.md`), and the network tests in Part F pass.
+
+## 1. Create the `sunny-op` account
+
+You will be asked to type a password. Store it in your password manager, not in a file.
+
+```powershell
+$p = Read-Host -AsSecureString 'Password for sunny-op'; New-LocalUser -Name 'sunny-op' -Password $p -FullName 'Sunny operator' -PasswordNeverExpires -AccountNeverExpires; Add-LocalGroupMember -Group 'Users' -Member 'sunny-op'; Add-LocalGroupMember -Group 'Remote Desktop Users' -Member 'sunny-op'
+```
+
+Check it is a standard user (expected output: no line for `sunny-op`):
+
+```powershell
+Get-LocalGroupMember -Group 'Administrators' | Where-Object Name -like '*sunny-op'
+```
+
+## 2. Remote Desktop from the Legion only
+
+Turn on Remote Desktop with Network Level Authentication and allow it only from `192.168.1.222`:
+
+```powershell
+Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0; Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 1; Enable-NetFirewallRule -DisplayGroup 'Remote Desktop'; Set-NetFirewallRule -DisplayGroup 'Remote Desktop' -RemoteAddress 192.168.1.222
+```
+
+Turn off clipboard, drive, printer, port, COM and device redirection:
+
+```powershell
+$k='HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'; New-Item -Path $k -Force | Out-Null; foreach ($n in 'fDisableClip','fDisableCdm','fDisableCpm','fDisableLPT','fDisableCcm','fDisablePNPRedir') { New-ItemProperty -Path $k -Name $n -Value 1 -PropertyType DWord -Force | Out-Null }; gpupdate /force
+```
+
+Check (expected: `RemoteAddress : 192.168.1.222` for each rule):
+
+```powershell
+Get-NetFirewallRule -DisplayGroup 'Remote Desktop' | Where-Object Enabled -eq True | Get-NetFirewallAddressFilter | Select-Object RemoteAddress
+```
+
+## 3. Return to the console after Remote Desktop
+
+When you disconnect from Remote Desktop, this task moves `sunny-op`'s session back to the physical screen so Sunny can keep taking screenshots. While you are connected, the local screen shows the lock screen, as agreed.
+
+Copy the script from this repo to `C:\ProgramData\Sunny` (run from the folder where you cloned the repo):
+
+```powershell
+New-Item -ItemType Directory -Force C:\ProgramData\Sunny | Out-Null; Copy-Item .\scripts\windows\return-to-console.ps1 C:\ProgramData\Sunny\ -Force; icacls C:\ProgramData\Sunny /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' 'Users:(OI)(CI)RX'
+```
+
+Create the task (runs as SYSTEM on event 24, "session disconnected"):
+
+```powershell
+schtasks /Create /F /TN "Sunny\Return to console" /RU SYSTEM /RL HIGHEST /SC ONEVENT /EC Microsoft-Windows-TerminalServices-LocalSessionManager/Operational /MO "*[System[(EventID=24)]]" /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\ProgramData\Sunny\return-to-console.ps1"
+```
+
+Test: from the Legion, connect as `sunny-op`, then close the Remote Desktop window. Open the Surface lid: the `sunny-op` desktop should be showing, not the lock screen.
+
+## 4. Ethernet only, no sleep with the lid closed
+
+Turn off Wi-Fi and delete saved Wi-Fi networks:
+
+```powershell
+Get-NetAdapter -Physical | Where-Object { $_.PhysicalMediaType -match '802.11' } | Disable-NetAdapter -Confirm:$false; netsh wlan delete profile name=* i=*
+```
+
+Keep running with the lid closed on mains power, and never sleep or turn off the display while plugged in:
+
+```powershell
+powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0; powercfg /setactive SCHEME_CURRENT; powercfg /change standby-timeout-ac 0; powercfg /change monitor-timeout-ac 0; powercfg /change hibernate-timeout-ac 0
+```
+
+Fit the dummy HDMI plug (question 46 default). Windows keeps a real display resolution with the lid closed, which screenshots and UI Automation need.
+
+## 5. Tools for `sunny-op` (as sunny-op)
+
+Sign in to the Surface as `sunny-op` (locally or over Remote Desktop) and open a normal PowerShell window, not as Administrator.
+
+```powershell
+winget install -e --id Python.Python.3.12 --scope user --accept-package-agreements --accept-source-agreements; winget install -e --id Git.Git --accept-package-agreements --accept-source-agreements
+```
+
+Git for Windows asks for an admin password once. Close and reopen PowerShell, then install Claude Code ([official setup page](https://code.claude.com/docs/en/setup)):
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+```
+
+Close and reopen PowerShell, then sign in with your Claude subscription. Pick the Claude.ai account option, **not** an API key:
+
+```powershell
+claude
+```
+
+Check that no API key is present (expected: no output):
+
+```powershell
+Get-ChildItem Env: | Where-Object Name -match 'ANTHROPIC|CLAUDE_CODE_USE'
+```
+
+## 6. Workspace
+
+Back in the Administrator window:
+
+```powershell
+foreach ($d in 'input','output','working','tasks','logs','screenshots','builds') { New-Item -ItemType Directory -Force "C:\AI-Workspace\$d" | Out-Null }; icacls C:\AI-Workspace /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' 'sunny-op:(OI)(CI)M'
+```
+
+## 7. What to paste back
+
+Run this as Administrator and paste the output into the thread:
+
+```powershell
+"RDP deny=" + (Get-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server').fDenyTSConnections; (Get-NetFirewallRule -DisplayGroup 'Remote Desktop' | Where-Object Enabled -eq True | Get-NetFirewallAddressFilter).RemoteAddress; schtasks /Query /TN "Sunny\Return to console"; Get-NetAdapter | Select-Object Name,Status,LinkSpeed; Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -like '192.168.30.*' | Select-Object IPAddress; (Get-Acl C:\AI-Workspace).Access | Select-Object IdentityReference,FileSystemRights
+```
+
+Sunny itself (milestone M3) is installed from this repo once the core service is merged.
