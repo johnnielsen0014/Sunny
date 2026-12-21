@@ -49,6 +49,15 @@ poll_seconds = 15
 bind = "192.168.40.10"
 port = 8443
 allowed_client = "192.168.30.10"
-repos = ["johnnielsen0014/sunny", "johnnielsen0014/mira-agent", "johnnielsen0014/sunny-test"]
+# Add "johnnielsen0014/mira-agent" only after its exposed keys are rotated and main is fixed.
+repos = ["johnnielsen0014/sunny"]
 base_dir = "/srv/sunny-worker"
 max_concurrent_jobs = 1
+tls_cert = "/srv/sunny-worker/tls/worker.crt"
+tls_key = "/srv/sunny-worker/tls/worker.key"
+# Secrets come from systemd credentials (worker-token, github-token), never this file.
+
+# The test command is fixed per repository here; a job request cannot change it.
+[worker_service.repo_settings."johnnielsen0014/sunny"]
+test_command = "/srv/sunny-worker/venv/bin/python -m pytest -q"
+test_timeout_seconds = 900

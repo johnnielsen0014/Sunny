@@ -1,0 +1,30 @@
+[Unit]
+Description=Sunny coding worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sunny-worker
+Group=sunny-worker
+WorkingDirectory=/srv/sunny-worker
+Environment=HOME=/home/sunny-worker
+Environment=PATH=/home/sunny-worker/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/srv/sunny-worker/venv/bin/python -m sunny_worker --config /etc/sunny-worker/config.toml
+# Secrets: readable only by this service, never in the environment or the repo.
+LoadCredential=worker-token:/etc/sunny-worker/credentials/worker-token
+LoadCredential=github-token:/etc/sunny-worker/credentials/github-token
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/sunny-worker -/home/sunny-worker/.claude -/home/sunny-worker/.claude.json -/home/sunny-worker/.cache -/home/sunny-worker/.local/share/claude
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
