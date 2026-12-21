@@ -75,7 +75,7 @@ class ApprovalBroker:
         req = self._pending.get(request_id)
         if req is None or req.future.done():
             return False
-        req.future.set_result(ApprovalOutcome(approved, by, reason or ("Approved" if approved else "Denied")))
+        _settle(req.future, ApprovalOutcome(approved, by, reason or ("Approved" if approved else "Denied")))
         return True
 
     def deny_all(self, reason: str) -> int:
@@ -83,6 +83,24 @@ class ApprovalBroker:
         count = 0
         for req in list(self._pending.values()):
             if not req.future.done():
-                req.future.set_result(ApprovalOutcome(False, "stop", reason))
+                _settle(req.future, ApprovalOutcome(False, "stop", reason))
                 count += 1
         return count
+
+
+def _settle(future: asyncio.Future, outcome: ApprovalOutcome) -> None:
+    """Sets the result on the future's own event loop, from any thread."""
+
+    def _set() -> None:
+        if not future.done():
+            future.set_result(outcome)
+
+    loop = future.get_loop()
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        running = None
+    if running is loop:
+        _set()
+    else:
+        loop.call_soon_threadsafe(_set)

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="sunny-token" content="__SUNNY_TOKEN__">
+<title>Sunny</title>
+<style>
+  :root { --bg:#fafaf7; --fg:#1d1d1b; --muted:#6b6b66; --line:#e2e1dc; --accent:#c98a00; --danger:#b3261e; --ok:#2e7d32; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#191917; --fg:#ecebe6; --muted:#9b9a94; --line:#33332f; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; align-items:center; gap:12px; padding:12px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  #stop { background:var(--danger); color:#fff; border:0; border-radius:6px; padding:10px 18px; font-weight:700; cursor:pointer; }
+  #resume { display:none; }
+  main { display:grid; grid-template-columns: 320px 1fr; min-height:calc(100vh - 58px); }
+  aside { border-right:1px solid var(--line); padding:12px; overflow:auto; }
+  section { padding:16px 20px; overflow:auto; }
+  button { font:inherit; border:1px solid var(--line); background:transparent; color:inherit; border-radius:6px; padding:6px 12px; cursor:pointer; }
+  textarea { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; resize:vertical; }
+  .task { padding:8px; border-radius:6px; cursor:pointer; border:1px solid transparent; }
+  .task:hover, .task.sel { border-color:var(--line); }
+  .state { font-size:12px; color:var(--muted); }
+  .banner { padding:10px 14px; border-radius:6px; margin-bottom:12px; }
+  .banner.stop { background:var(--danger); color:#fff; }
+  .approval { border:2px solid var(--accent); border-radius:8px; padding:12px; margin-bottom:12px; }
+  .approval pre, .ev pre { white-space:pre-wrap; word-break:break-word; margin:6px 0; font-size:13px; }
+  .ev { border-bottom:1px solid var(--line); padding:6px 0; }
+  .ev .k { font-size:12px; color:var(--muted); }
+  .row { display:flex; gap:8px; margin-top:8px; }
+  .approve { border-color:var(--ok); color:var(--ok); }
+  .deny { border-color:var(--danger); color:var(--danger); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sunny</h1>
+  <button id="resume" type="button">Resume after stop</button>
+  <button id="stop" type="button">STOP</button>
+</header>
+<main>
+  <aside>
+    <textarea id="prompt" rows="4" placeholder="What should Sunny do?"></textarea>
+    <div class="row"><button id="send" type="button">Start task</button></div>
+    <h3>Tasks</h3>
+    <div id="tasks"></div>
+  </aside>
+  <section>
+    <div id="banners"></div>
+    <div id="approvals"></div>
+    <div id="detail"><p class="state">Pick a task to see its steps.</p></div>
+  </section>
+</main>
+<script>
+"use strict";
+const TOKEN = document.querySelector('meta[name="sunny-token"]').content;
+let selected = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = String(text);
+  return e;
+}
+
+async function api(path, method = "GET", body) {
+  const opts = { method, headers: { "X-Sunny-Token": TOKEN } };
+  if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+function showError(msg) {
+  const b = document.getElementById("banners");
+  const d = el("div", "banner stop", msg);
+  b.appendChild(d);
+  setTimeout(() => d.remove(), 8000);
+}
+
+async function refreshTasks() {
+  const { tasks } = await api("/api/tasks");
+  const box = document.getElementById("tasks");
+  box.replaceChildren();
+  for (const t of tasks) {
+    const d = el("div", "task" + (t.id === selected ? " sel" : ""));
+    d.appendChild(el("div", "", t.title));
+    d.appendChild(el("div", "state", t.state + (t.origin === "mira" ? " · from Mira" : "")));
+    d.addEventListener("click", () => { selected = t.id; refreshTasks(); refreshDetail(); });
+    box.appendChild(d);
+  }
+}
+
+async function refreshDetail() {
+  if (!selected) return;
+  const { task, events } = await api("/api/tasks/" + encodeURIComponent(selected));
+  const box = document.getElementById("detail");
+  box.replaceChildren();
+  box.appendChild(el("h2", "", task.title));
+  box.appendChild(el("div", "state", task.state + (task.detail ? " — " + task.detail : "")));
+  const row = el("div", "row");
+  if (!["completed", "failed", "cancelled"].includes(task.state)) {
+    const c = el("button", "deny", "Cancel task");
+    c.addEventListener("click", () => api("/api/tasks/" + encodeURIComponent(task.id) + "/cancel", "POST").catch(e => showError(e.message)));
+    row.appendChild(c);
+  }
+  if (task.state === "usage_limit_reached") {
+    const g = el("button", "approve", "Continue");
+    g.addEventListener("click", () => api("/api/tasks/" + encodeURIComponent(task.id) + "/continue", "POST").catch(e => showError(e.message)));
+    row.appendChild(g);
+  }
+  box.appendChild(row);
+  for (const e of events) {
+    const d = el("div", "ev");
+    d.appendChild(el("div", "k", e.at + " · " + e.kind + (e.tool ? " · " + e.tool : "")));
+    if (e.data) d.appendChild(el("pre", "", e.data));
+    box.appendChild(d);
+  }
+}
+
+function renderState(state) {
+  document.getElementById("resume").style.display = state.stopped ? "inline-block" : "none";
+  const banners = document.getElementById("banners");
+  banners.querySelectorAll(".stopped").forEach(n => n.remove());
+  if (state.stopped) banners.prepend(el("div", "banner stop stopped", "Emergency stop is active. Nothing will run until you press Resume."));
+  const box = document.getElementById("approvals");
+  box.replaceChildren();
+  for (const a of state.pending) {
+    const d = el("div", "approval");
+    d.appendChild(el("strong", "", "Approval needed: " + a.tool + (a.origin === "mira" ? " (asked by Mira)" : "")));
+    d.appendChild(el("div", "", a.reason));
+    d.appendChild(el("pre", "", JSON.stringify(a.args, null, 2)));
+    const row = el("div", "row");
+    const yes = el("button", "approve", "Approve once");
+    const no = el("button", "deny", "Deny");
+    yes.addEventListener("click", () => api("/api/approvals/" + encodeURIComponent(a.id), "POST", { approve: true }).catch(e => showError(e.message)));
+    no.addEventListener("click", () => api("/api/approvals/" + encodeURIComponent(a.id), "POST", { approve: false }).catch(e => showError(e.message)));
+    row.append(yes, no);
+    d.appendChild(row);
+    box.appendChild(d);
+  }
+}
+
+document.getElementById("send").addEventListener("click", async () => {
+  const p = document.getElementById("prompt");
+  const text = p.value.trim();
+  if (!text) return;
+  try {
+    const { id } = await api("/api/tasks", "POST", { prompt: text });
+    p.value = ""; selected = id; refreshTasks(); refreshDetail();
+  } catch (e) { showError(e.message); }
+});
+document.getElementById("stop").addEventListener("click", () => api("/api/stop", "POST").catch(e => showError(e.message)));
+document.getElementById("resume").addEventListener("click", () => api("/api/resume", "POST").catch(e => showError(e.message)));
+
+let lastPending = "";
+const es = new EventSource("/api/stream?token=" + encodeURIComponent(TOKEN));
+es.addEventListener("state", ev => {
+  const state = JSON.parse(ev.data);
+  const key = JSON.stringify(state);
+  if (key !== lastPending) { lastPending = key; renderState(state); }
+});
+let pendingRefresh = null;
+es.onmessage = () => {
+  if (pendingRefresh) return;
+  pendingRefresh = setTimeout(() => { pendingRefresh = null; refreshTasks().catch(() => {}); refreshDetail().catch(() => {}); }, 300);
+};
+refreshTasks().catch(e => showError(e.message));
+</script>
+</body>
+</html>

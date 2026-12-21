@@ -114,4 +114,26 @@ Run this as Administrator and paste the output into the thread:
 "RDP deny=" + (Get-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server').fDenyTSConnections; (Get-NetFirewallRule -DisplayGroup 'Remote Desktop' | Where-Object Enabled -eq True | Get-NetFirewallAddressFilter).RemoteAddress; schtasks /Query /TN "Sunny\Return to console"; Get-NetAdapter | Select-Object Name,Status,LinkSpeed; Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -like '192.168.30.*' | Select-Object IPAddress; (Get-Acl C:\AI-Workspace).Access | Select-Object IdentityReference,FileSystemRights
 ```
 
-Sunny itself (milestone M3) is installed from this repo once the core service is merged.
+## 8. Try Sunny (as sunny-op)
+
+This first version has the page, approvals and emergency stop, but no desktop tools yet (those come in M4), so Claude can only chat.
+
+Get the code and install it:
+
+```powershell
+git clone https://github.com/johnnielsen0014/sunny.git $HOME\sunny; cd $HOME\sunny; py -3.12 -m venv .venv; .\.venv\Scripts\python -m pip install -e .; Copy-Item config.example.toml config.toml
+```
+
+Start the emergency stop watchdog in its own window:
+
+```powershell
+cd $HOME\sunny; .\.venv\Scripts\python -m sunny_agent.watchdog --stop-file C:\AI-Workspace\tasks\STOP
+```
+
+Start Sunny in another window. It opens `http://127.0.0.1:8080/` in the browser:
+
+```powershell
+cd $HOME\sunny; .\.venv\Scripts\python -m sunny_agent --config config.toml
+```
+
+Test the stop: start a task, press Ctrl+Alt+Shift+Esc, and check that the page shows the red stop banner and the task is cancelled. Press **Resume after stop** to carry on. Starting both at login is set up in M3's final step.
