@@ -149,3 +149,22 @@ cd $HOME\sunny; .\.venv\Scripts\python -m sunny_agent --config config.toml
 ```
 
 Test the stop: start a task, press Ctrl+Alt+Shift+Esc, and check that the page shows the red stop banner and the task is cancelled. Press **Resume after stop** to carry on. Starting both at login is set up in M3's final step.
+
+
+## 9. Connect Sunny to the coding worker (as sunny-op)
+
+Do this after the T14 is set up (`INSTALL-LINUX.md`).
+
+Open Notepad, paste the worker certificate (shown by `INSTALL-LINUX.md` step 4) and save it as `C:\ProgramData\Sunny\worker.crt`. Then store the worker token in Windows Credential Manager. Paste the token when asked; it is not shown or saved in history:
+
+```powershell
+cd $HOME\sunny; .\.venv\Scripts\python -c "import getpass, keyring; keyring.set_password('sunny', 'worker-token', getpass.getpass('Worker token: '))"
+```
+
+Check that the Surface can reach the worker over the pinned connection (expected: `{"jobs": []}` or a list of jobs):
+
+```powershell
+cd $HOME\sunny; .\.venv\Scripts\python -c "import asyncio; from pathlib import Path; from sunny_agent.coding import WorkerClient, pinned_context, credential_manager_token; print(asyncio.run(WorkerClient('https://192.168.40.10:8443', credential_manager_token, pinned_context(Path(r'C:\ProgramData\Sunny\worker.crt'))).jobs()))"
+```
+
+Restart Sunny. Its startup message no longer says the coding tools are off, and you can ask it, for example, "ask the worker to fix the typo in the sunny README".
