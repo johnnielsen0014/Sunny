@@ -1,9 +1,11 @@
 """Browser tools (M6), using Playwright with its own profile in the workspace.
 
 Enforced in code, not by the prompt:
-* Every request the browser makes is checked: banking and blocked sites are
-  refused even when reached by clicking a link or a redirect, and only
-  http and https pages load.
+* Every connection the browser opens goes through a local filtering proxy,
+  so banking and blocked sites are refused before any connection is made,
+  even for links, redirects and Chromium's speculative pre-connections.
+  Playwright also checks every request. Only https loads (plain http only
+  on this computer).
 * Sunny never types into password fields; signing in stays with the owner.
 * Downloads are refused (FR-004: web content is untrusted).
 * Page text is labelled untrusted before Claude sees it.
@@ -11,6 +13,7 @@ Enforced in code, not by the prompt:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from pathlib import Path
 from typing import Any, Callable
@@ -56,6 +59,86 @@ SNAPSHOT_JS = """
 """
 
 
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
+ALLOWED_TUNNEL_PORTS = (443,)
+
+
+class FilterProxy:
+    """A tiny local proxy that every browser connection goes through.
+
+    Chromium opens connections speculatively (for example when a link is
+    pressed) before Playwright's request interception can refuse them. All
+    traffic goes through this proxy instead, so a blocked site is refused at
+    the connection itself and is never contacted. Only HTTPS tunnels (CONNECT
+    to port 443) are allowed; plain HTTP is refused except to this machine,
+    which Chromium reaches directly.
+    """
+
+    def __init__(self, host_denied: Callable[[str], str | None], connect=asyncio.open_connection) -> None:
+        self.host_denied = host_denied
+        self.connect = connect
+        self.refused: list[str] = []
+        self.tunnels: list[str] = []
+        self._server: asyncio.base_events.Server | None = None
+        self.port = 0
+
+    async def start(self) -> int:
+        self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+        self.port = self._server.sockets[0].getsockname()[1]
+        return self.port
+
+    async def close(self) -> None:
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
+            self._server = None
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=30)
+            first = head.split(b"\r\n", 1)[0].decode("latin-1")
+            parts = first.split()
+            if len(parts) != 3 or parts[0].upper() != "CONNECT":
+                self.refused.append(first[:200])
+                writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+            host, _, port_s = parts[1].rpartition(":")
+            host = host.strip("[]").lower()
+            port = int(port_s) if port_s.isdigit() else 0
+            why = None if port in ALLOWED_TUNNEL_PORTS else f"port {port} is not allowed"
+            why = why or self.host_denied(f"https://{host}/")
+            if why:
+                self.refused.append(f"{host}:{port}: {why}")
+                writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return
+            up_reader, up_writer = await asyncio.wait_for(self.connect(host, port), timeout=20)
+            self.tunnels.append(f"{host}:{port}")
+            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            await writer.drain()
+            await asyncio.gather(_pipe(reader, up_writer), _pipe(up_reader, writer))
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, OSError, ValueError):
+            pass
+        finally:
+            try:
+                writer.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def _pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+    try:
+        while data := await src.read(65536):
+            dst.write(data)
+            await dst.drain()
+    except (OSError, asyncio.IncompleteReadError):
+        pass
+    finally:
+        try:
+            dst.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 class BrowserSession:
     def __init__(
         self,
@@ -74,13 +157,16 @@ class BrowserSession:
         self._ctx = None
         self.page = None
         self.blocked: list[str] = []
+        self.proxy = FilterProxy(self.check_url)
 
     def check_url(self, url: str) -> str | None:
         scheme = urlsplit(url).scheme.lower()
         if scheme in ("about", "data", "blob") and url.startswith(("about:blank", "data:", "blob:")):
             return None
         if scheme not in ("http", "https"):
-            return f"Only http and https pages are allowed (got {scheme or 'no scheme'})"
+            return f"Only https pages are allowed (got {scheme or 'no scheme'})"
+        if scheme == "http" and (urlsplit(url).hostname or "") not in LOOPBACK_HOSTS:
+            return "Only https pages are allowed (plain http only on this computer)"
         return self.url_denied(url)
 
     async def start(self) -> None:
@@ -88,8 +174,11 @@ class BrowserSession:
             return
         from playwright.async_api import async_playwright
 
+        port = await self.proxy.start()
         self._pw = await async_playwright().start()
         kwargs: dict[str, Any] = {
+            # Every connection goes through FilterProxy; only this computer is reached directly.
+            "proxy": {"server": f"http://127.0.0.1:{port}", "bypass": "127.0.0.1,localhost,[::1]"},
             "headless": self.headless,
             "accept_downloads": False,
             "viewport": {"width": 1280, "height": 800},
@@ -119,6 +208,7 @@ class BrowserSession:
             await self._ctx.close()
         if self._pw is not None:
             await self._pw.stop()
+        await self.proxy.close()
         self._ctx = self._pw = self.page = None
 
 
@@ -138,11 +228,14 @@ def build_browser_tools(session: BrowserSession, stop: StopFlag) -> list[SdkMcpT
             try:
                 await session.start()
                 session.blocked.clear()
+                session.proxy.refused.clear()
                 result = await fn(args)
+                session.blocked.extend(session.proxy.refused)
                 if session.blocked:
                     result["content"].append({"type": "text", "text": "Blocked by Sunny's rules: " + "; ".join(session.blocked[:5])})
                 return result
             except Exception as exc:  # noqa: BLE001
+                session.blocked.extend(session.proxy.refused)
                 msg = f"{type(exc).__name__}: {exc}".splitlines()[0]
                 if session.blocked:
                     msg += " | Blocked by Sunny's rules: " + "; ".join(session.blocked[:5])
@@ -161,7 +254,7 @@ def build_browser_tools(session: BrowserSession, stop: StopFlag) -> list[SdkMcpT
         n = int(ref)
         return session.page.locator(f'[data-sunny-ref="{n}"]').first
 
-    @tool("browser_navigate", "Open a web page (http or https) in Sunny's browser.", {"url": str})
+    @tool("browser_navigate", "Open a web page (https) in Sunny's browser.", {"url": str})
     @guarded
     async def browser_navigate(args):
         url = str(args["url"])

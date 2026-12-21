@@ -75,13 +75,52 @@ def test_scheme_and_bank_checks_without_browser(tmp_path):
     assert "banking" in session.check_url("https://mybank.example/")
     assert session.check_url("file:///C:/Windows/win.ini")
     assert session.check_url("javascript:alert(1)")
+    assert session.check_url("http://example.com/")  # plain http only on this computer
+    assert session.check_url("http://127.0.0.1:8000/") is None
+
+
+def test_filter_proxy_refuses_banks_and_plain_http(tmp_path):
+    from sunny_agent.tools.browser import FilterProxy
+
+    connected = []
+
+    async def fake_connect(host, port):
+        connected.append((host, port))
+        raise OSError("no network in tests")
+
+    async def scenario():
+        session, _, _ = make(tmp_path)
+        proxy = FilterProxy(session.check_url, connect=fake_connect)
+        port = await proxy.start()
+        replies = []
+        for req in (b"CONNECT www.commbank.com.au:443 HTTP/1.1\r\n\r\n", b"CONNECT example.com:22 HTTP/1.1\r\n\r\n",
+                    b"GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n", b"CONNECT example.com:443 HTTP/1.1\r\n\r\n"):
+            r, w = await asyncio.open_connection("127.0.0.1", port)
+            w.write(req)
+            await w.drain()
+            replies.append(await r.read(100))
+            w.close()
+        await proxy.close()
+        return proxy, replies
+
+    proxy, replies = asyncio.run(scenario())
+    assert all(b"403" in rep for rep in replies[:3])
+    assert connected == [("example.com", 443)]  # only the allowed tunnel was attempted
+    assert any("commbank" in r for r in proxy.refused)
 
 
 @needs_browser
 def test_browse_click_type_and_guards(tmp_path, site):
     session, tools, stop = make(tmp_path)
+    refused_log = []
 
     async def scenario():
+        orig = session.proxy.refused
+        class Keep(list):
+            def append(self, x):
+                refused_log.append(x)
+                super().append(x)
+        session.proxy.refused = Keep()
         try:
             nav = await tools["browser_navigate"].handler({"url": site + "/index.html"})
             t = text(nav)
@@ -91,6 +130,8 @@ def test_browse_click_type_and_guards(tmp_path, site):
             blocked = await tools["browser_click"].handler({"ref": int(bank_ref)})
             assert "commbank" in text(blocked) and "Blocked" in text(blocked)
             assert "commbank" not in session.page.url  # the bank page never loaded
+            assert any("commbank" in r for r in refused_log), refused_log  # refused at the connection
+            assert not any("commbank" in t for t in session.proxy.tunnels)
             t = text(await tools["browser_navigate"].handler({"url": site + "/index.html"}))
             refs = {line.split("]")[1].strip(): line[1:line.index("]")] for line in t.splitlines() if line.startswith("[")}
 
