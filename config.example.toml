@@ -48,8 +48,9 @@ token_credential = "sunny/mira-listener-token"
 url = "https://192.168.40.10:8443"
 # Token name in Windows Credential Manager, not the token itself.
 token_credential = "sunny/worker-token"
-# SHA-256 fingerprint of the worker's TLS certificate.
-tls_pin_sha256 = "REPLACE_WITH_CERTIFICATE_FINGERPRINT"
+# The worker's own certificate, copied from the T14. It is the only certificate trusted.
+tls_cert_file = "C:\\ProgramData\\Sunny\\worker.crt"
+repos = ["johnnielsen0014/sunny"]
 poll_seconds = 15
 
 [worker_service]
