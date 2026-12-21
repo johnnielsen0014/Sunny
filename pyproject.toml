@@ -11,6 +11,9 @@ dependencies = [
     "claude-agent-sdk>=0.2.200,<0.3",
     "starlette>=0.40",
     "uvicorn>=0.30",
+    "pillow>=10",
+    "mss>=9; sys_platform == 'win32'",
+    "pywinauto>=0.6.8; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
