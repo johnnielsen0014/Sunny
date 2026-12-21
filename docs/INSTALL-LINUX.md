@@ -42,7 +42,7 @@ sudo cp /srv/sunny-worker/app/config.example.toml /etc/sunny-worker/config.toml 
 
 ## 4. TLS certificate
 
-The worker makes its own certificate. Sunny on the Surface pins its fingerprint, so no certificate authority is involved.
+The worker makes its own certificate. Sunny on the Surface trusts only this exact certificate, so no certificate authority is involved.
 
 ```bash
 sudo -u sunny-worker openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1825 -subj "/CN=sunny-worker" -addext "subjectAltName=IP:192.168.40.10" -keyout /srv/sunny-worker/tls/worker.key -out /srv/sunny-worker/tls/worker.crt && sudo chmod 600 /srv/sunny-worker/tls/worker.key
