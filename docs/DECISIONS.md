@@ -48,3 +48,8 @@ Each decision records what was chosen and why. Dates are when the owner confirme
 
 ## ADR-013: Branch protection (2026-12-21)
 **Decision:** GitHub Pro, with a ruleset on `main` in each repository: pull requests required, force pushes and deletion blocked, tests required. The worker uses a fine-grained token limited to the repositories it may change.
+
+## ADR-014: Test VM with a hands service instead of screenshots over Remote Desktop (2026-12-22)
+**Decision:** A Windows test VM on Womp (Hyper-V, VLAN 30) runs a small Sunny "hands" service. It exposes the same desktop tools the Surface has (UI Automation, keyboard, mouse, screenshots) to Sunny on the Surface over HTTPS with a pinned certificate and token, like the worker on Dusk. Every action still passes Sunny's policy gate on the Surface. Remote Desktop to the VM is for the owner to watch.
+**Reason:** Inside a Remote Desktop window Sunny can see only pixels, not buttons and fields, which is slower and uses more of the plan. A service inside the VM gives Sunny real structure. The VM can be rolled back to a checkpoint, so it is a safe place to try risky changes.
+**Constraint:** Womp is production. Sunny gets no control of Womp or Hyper-V; only the owner creates, starts and restores the VM. Womp itself stays on the home LAN.

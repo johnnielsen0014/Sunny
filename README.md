@@ -13,26 +13,28 @@ Both laptops sit on isolated VLANs. Neither can open a connection to the trusted
 
 ## Status
 
-Phase 0 (design) is approved. Milestone M0 (prerequisites) is in progress. No runtime code exists yet.
+Phase 0 (design) is approved. The core code is built and tested in CI; it has not yet run on the real laptops.
 
 | Milestone | Scope | State |
 | --- | --- | --- |
-| M0 | Prerequisites: repo, key rotation, branch protection | In progress |
-| M1 | Network isolation on the USG-3P and Flex Mini | Next |
-| M2 | Surface baseline (`sunny-op`, Remote Desktop, Claude sign-in) | Planned |
-| M3 | Sunny core (agent loop, policy gate, UI, stop) | Planned |
-| M4 | Desktop and browser tools | Planned |
-| M5 | Coding worker on the T14 | Planned |
-| M6 | End-to-end delegation (proof of concept) | Planned |
-| M7 | Mira UI testing on the Surface | Planned |
-| M8 | Mira-to-Sunny requests | Planned |
+| M0 | Prerequisites: repo, key rotation, branch protection | Repo done; mira-agent key rotation and rulesets still to do |
+| M1 | Network isolation on the USG-3P and Flex Mini | Guide written; waiting on test results |
+| M2 | Surface baseline (`sunny-op`, Remote Desktop, Claude sign-in) | Guide written; waiting on the Surface |
+| M3 | Sunny core (agent loop, policy gate, UI, stop) | Built |
+| M4 | Desktop and browser tools | Built (browser in review) |
+| M5 | Coding worker on the T14 (Dusk) | Built; waiting on Dusk |
+| M6 | End-to-end delegation (proof of concept) | Waiting on both laptops |
+| M7 | Mira UI testing on the Surface | Waiting on mira-agent key rotation |
+| M8 | Mira-to-Sunny requests | Built (in review) |
 | M9 | Security hardening and test report | Planned |
+| M10 | Test VM on Womp with a Sunny "hands" service | Planned, see [docs/TEST-VM.md](docs/TEST-VM.md) |
 
 ## Documents
 
 - [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md): what Sunny must do, and the confirmed decisions behind it.
 - [docs/DECISIONS.md](docs/DECISIONS.md): architecture decisions and their reasons.
 - [docs/NETWORK.md](docs/NETWORK.md): UniFi configuration and isolation tests (M1).
+- [docs/TEST-VM.md](docs/TEST-VM.md): plan for the test VM and its hands service (M10).
 - [config.example.toml](config.example.toml): configuration template with placeholders only.
 
 Later milestones add `ARCHITECTURE.md`, `SECURITY.md`, `API.md`, `INSTALL-WINDOWS.md`, `INSTALL-UBUNTU.md`, `TESTING.md` and `OPERATIONS.md`.
