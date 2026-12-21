@@ -121,3 +121,10 @@ def test_approval_is_single_use_and_bound_to_exact_arguments():
     assert not book.consume(other)
     assert book.consume(call)
     assert not book.consume(call)
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.commbank.com.au/", "https://my.westpac.com.au/login", "https://www.paypal.com/au", "https://ib.nab.com.au/",
+])
+def test_known_banking_sites_are_always_denied(gate, url):
+    assert verdict(gate, "browser.navigate", url=url) is Verdict.DENY

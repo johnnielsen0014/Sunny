@@ -22,6 +22,8 @@ from .session import SessionSettings, build_options, run_task
 from .stopflag import StopFlag
 from .store import Store
 from .tools.backend import WindowsBackend
+from .tools.browser import SPECS as BROWSER_SPECS
+from .tools.browser import BrowserSession, build_browser_tools
 from .tools.files import FileTools
 from .tools.registry import SPECS, DesktopThread, build_tools
 from .web import create_app
@@ -52,14 +54,20 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     policy = PolicyConfig(
         workspace=cfg.workspace,
         user_writable_roots=(str(home / "Downloads"), str(home / "AppData" / "Local" / "Temp"), str(home / "Desktop")),
+        denied_domains=tuple(cfg.raw.get("browser", {}).get("denied_domains", [])),
     )
-    gate = PolicyGate(policy, SPECS, stop)
+    gate = PolicyGate(policy, {**SPECS, **BROWSER_SPECS}, stop)
     broker = ApprovalBroker()
     bridge = PermissionBridge(gate, broker, store)
     settings = SessionSettings(model=cfg.model, workspace=cfg.workspace, auth_mode=cfg.auth_mode)
     tools = build_tools(
         DesktopThread(WindowsBackend), FileTools(Path(cfg.workspace)), stop, Path(cfg.workspace) / "screenshots"
     )
+    browser_cfg = cfg.raw.get("browser", {})
+    browser = BrowserSession(
+        Path(cfg.workspace) / "browser-profile", gate.url_denied, channel=browser_cfg.get("channel", "msedge")
+    )
+    tools += build_browser_tools(browser, stop)
     tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools)
 
     async def execute(task_id: str, prompt: str, origin: Origin, resume: str | None):

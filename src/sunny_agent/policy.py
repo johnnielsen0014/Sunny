@@ -70,6 +70,16 @@ class Decision:
     risk: Risk | None = None
 
 
+# Banking and payment sites, always blocked (owner rule: never banking).
+# Add the owner's own bank in config if it is not here and has no "bank" in its name.
+DEFAULT_BANKING_DOMAINS = (
+    "commbank.com.au", "netbank.com.au", "westpac.com.au", "anz.com", "anz.com.au", "nab.com.au",
+    "stgeorge.com.au", "banksa.com.au", "bankofmelbourne.com.au", "ing.com.au", "macquarie.com.au",
+    "macquarie.com", "suncorp.com.au", "bendigobank.com.au", "ubank.com.au", "hsbc.com.au", "citibank.com.au",
+    "amp.com.au", "boq.com.au", "mebank.com.au", "greaterbank.com.au", "newcastlepermanent.com.au",
+    "paypal.com", "afterpay.com", "zip.co", "wise.com", "revolut.com", "up.com.au",
+)
+
 # Argument names that carry file-system paths.
 PATH_ARGS = ("path", "paths", "source", "destination", "src", "dst", "target_path", "file", "files")
 # Argument names that carry web addresses.
@@ -89,6 +99,7 @@ class PolicyConfig:
     """Folders where new programs land (Downloads, Temp...). Programs there need approval."""
     bulk_delete_threshold: int = 20
     denied_domains: tuple[str, ...] = ()
+    """Extra blocked sites. Banking sites are always blocked (DEFAULT_BANKING_DOMAINS plus "bank" in the name)."""
     denied_domain_keywords: tuple[str, ...] = ("bank",)
     extra_ask_domains: tuple[str, ...] = ()
 
@@ -165,10 +176,16 @@ class PolicyGate:
                 return f"{name} is a downloaded or newly created program"
         return None
 
+    def url_denied(self, url: str) -> str | None:
+        """Used by the browser to refuse banking and blocked sites on every request, not just the first."""
+        return self._denied_url(url)
+
     def _denied_url(self, url: str) -> str | None:
         host = _host(url)
         if not host:
             return None
+        if self._host_matches(url, DEFAULT_BANKING_DOMAINS):
+            return f"{host} is a banking or payment site; banking is never allowed"
         if self._host_matches(url, self.config.denied_domains):
             return f"{host} is blocked"
         if any(k in host for k in self.config.denied_domain_keywords):
