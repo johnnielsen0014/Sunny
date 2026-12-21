@@ -48,15 +48,17 @@ The worker makes its own certificate. Sunny on the Surface pins its fingerprint,
 sudo -u sunny-worker openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1825 -subj "/CN=sunny-worker" -addext "subjectAltName=IP:192.168.40.10" -keyout /srv/sunny-worker/tls/worker.key -out /srv/sunny-worker/tls/worker.crt && sudo chmod 600 /srv/sunny-worker/tls/worker.key
 ```
 
-Show the fingerprint. You will paste it into the Surface's `config.toml` as `tls_pin_sha256`:
+Show the certificate so you can copy it to the Surface (it is public, not a secret). Select everything from `-----BEGIN CERTIFICATE-----` to `-----END CERTIFICATE-----`:
 
 ```bash
-openssl x509 -in /srv/sunny-worker/tls/worker.crt -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'
+cat /srv/sunny-worker/tls/worker.crt
 ```
+
+On the Surface, save it as `C:\ProgramData\Sunny\worker.crt` (section 9 of `INSTALL-WINDOWS.md`).
 
 ## 5. Secrets
 
-**Worker token** (shared with Sunny). This makes a random token and stores it where only the service can read it. You will copy it into Windows Credential Manager on the Surface in the next milestone:
+**Worker token** (shared with Sunny). This makes a random token and stores it where only the service can read it. Section 9 of `INSTALL-WINDOWS.md` stores the same token on the Surface:
 
 ```bash
 openssl rand -hex 32 | sudo tee /etc/sunny-worker/credentials/worker-token > /dev/null && sudo chmod 600 /etc/sunny-worker/credentials/worker-token
@@ -94,5 +96,7 @@ sudo cp /srv/sunny-worker/app/deploy/sunny-worker.service /etc/systemd/system/ &
 ```bash
 systemctl is-active sunny-worker; sudo ufw status numbered; sudo -u sunny-worker /home/sunny-worker/.local/bin/claude --version; curl -sk -o /dev/null -w "%{http_code}\n" https://192.168.40.10:8443/health
 ```
+
+To show the token when you set up the Surface: `sudo cat /etc/sunny-worker/credentials/worker-token`
 
 The last line should print `403`: the worker is up and refuses every machine except the Surface.
