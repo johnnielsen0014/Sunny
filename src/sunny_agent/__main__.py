@@ -21,11 +21,11 @@ from .runner import TaskRunner
 from .session import SessionSettings, build_options, run_task
 from .stopflag import StopFlag
 from .store import Store
+from .tools.backend import WindowsBackend
+from .tools.files import FileTools
+from .tools.registry import SPECS, DesktopThread, build_tools
 from .web import create_app
 
-# Desktop, browser and coding tools are added in later milestones (M4, M6).
-TOOL_SPECS: dict = {}
-SDK_TOOLS: list = []
 
 
 async def watch_stop_file(stop: StopFlag, runner: TaskRunner, every: float = 0.25) -> None:
@@ -48,11 +48,19 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         print(f"Task {task_id} was interrupted by a restart and is marked failed")
 
     stop = StopFlag(cfg.stop_file)
-    gate = PolicyGate(PolicyConfig(workspace=cfg.workspace), TOOL_SPECS, stop)
+    home = Path.home()
+    policy = PolicyConfig(
+        workspace=cfg.workspace,
+        user_writable_roots=(str(home / "Downloads"), str(home / "AppData" / "Local" / "Temp"), str(home / "Desktop")),
+    )
+    gate = PolicyGate(policy, SPECS, stop)
     broker = ApprovalBroker()
     bridge = PermissionBridge(gate, broker, store)
     settings = SessionSettings(model=cfg.model, workspace=cfg.workspace, auth_mode=cfg.auth_mode)
-    tool_server = create_sdk_mcp_server(SDK_SERVER, tools=SDK_TOOLS)
+    tools = build_tools(
+        DesktopThread(WindowsBackend), FileTools(Path(cfg.workspace)), stop, Path(cfg.workspace) / "screenshots"
+    )
+    tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools)
 
     async def execute(task_id: str, prompt: str, origin: Origin, resume: str | None):
         options = build_options(settings, bridge, tool_server, origin, task_id, resume=resume)
