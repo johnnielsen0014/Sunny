@@ -36,6 +36,8 @@ port = 8444
 allowed_client = "192.168.1.222"
 # Token name in Windows Credential Manager, not the token itself.
 token_credential = "sunny/mira-listener-token"
+# Folder with listener.crt and listener.key (python -m sunny_agent.make_cert).
+tls_dir = "C:\\ProgramData\\Sunny\\tls"
 
 [worker]
 url = "https://192.168.40.10:8443"

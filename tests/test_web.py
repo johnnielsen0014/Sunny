@@ -116,3 +116,17 @@ def test_config_refuses_network_bind_and_api_keys(tmp_path):
         load(p)
     p.write_text('[agent]\nworkspace = "C:\\\\AI-Workspace"\n', encoding="utf-8")
     assert load(p).ui_bind == "127.0.0.1"
+
+
+def test_event_stream_sends_events_and_state(app_parts):
+    client, store, *_ = app_parts
+    store.log(None, "hello", data={"x": 1})
+    seen = []
+    with client.stream("GET", "/api/stream?token=" + TOKEN) as r:
+        assert r.status_code == 200
+        for line in r.iter_lines():
+            seen.append(line)
+            if line.startswith("event: state"):
+                break
+    assert any(l.startswith("id: ") for l in seen)
+    assert any('"kind": "hello"' in l for l in seen)

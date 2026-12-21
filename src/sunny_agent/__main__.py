@@ -24,6 +24,7 @@ from .store import Store
 from .tools.backend import WindowsBackend
 from .tools.files import FileTools
 from .tools.registry import SPECS, DesktopThread, build_tools
+from .mira_listener import create_mira_app
 from .web import create_app
 
 
@@ -69,13 +70,30 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     runner = TaskRunner(store, broker, stop, execute)
     app = create_app(store, broker, stop, runner)
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.ui_bind, port=cfg.ui_port, log_level="warning"))
+    servers = [server]
+    mira = cfg.raw.get("mira_listener", {})
+    tls_dir = Path(mira.get("tls_dir", r"C:\ProgramData\Sunny\tls"))
+    if mira.get("enabled") and (tls_dir / "listener.crt").is_file():
+        import keyring
+
+        service, _, name = mira.get("token_credential", "sunny/mira-listener-token").partition("/")
+        mira_app = create_mira_app(
+            store, runner, lambda: keyring.get_password(service, name), (mira.get("allowed_client", "192.168.1.222"),)
+        )
+        servers.append(uvicorn.Server(uvicorn.Config(
+            mira_app, host=mira.get("bind", "192.168.30.10"), port=int(mira.get("port", 8444)), log_level="warning",
+            ssl_certfile=str(tls_dir / "listener.crt"), ssl_keyfile=str(tls_dir / "listener.key"),
+        )))
+        print(f"Mira listener on https://{mira.get('bind', '192.168.30.10')}:{mira.get('port', 8444)}/")
+    else:
+        print("Mira listener is off (mira_listener.enabled or its certificate is missing)")
     watcher = asyncio.create_task(watch_stop_file(stop, runner))
     url = f"http://127.0.0.1:{cfg.ui_port}/"
     print(f"Sunny is running at {url}")
     if open_browser:
         webbrowser.open(url)
     try:
-        await server.serve()
+        await asyncio.gather(*(s.serve() for s in servers))
     finally:
         watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):

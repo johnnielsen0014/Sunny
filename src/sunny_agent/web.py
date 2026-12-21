@@ -134,8 +134,8 @@ def create_app(
             while not await request.is_disconnected():
                 batch = store.events(after=after, limit=200)
                 for e in batch:
-                    after = max(after, e["id"])
-                    yield f"id: {e['id']}\ndata: {json.dumps(e, default=str)}\n\n"
+                    after = max(after, e["seq"])
+                    yield f"id: {e['seq']}\ndata: {json.dumps(e, default=str)}\n\n"
                 state = {"pending": broker.pending(), "stopped": stop.is_set(), "running": runner.running_ids()}
                 yield f"event: state\ndata: {json.dumps(state, default=str)}\n\n"
                 await asyncio.sleep(poll_seconds)
