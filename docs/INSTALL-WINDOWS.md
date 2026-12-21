@@ -155,7 +155,7 @@ Test the stop: start a task, press Ctrl+Alt+Shift+Esc, and check that the page s
 
 Do this after the T14 is set up (`INSTALL-LINUX.md`).
 
-Open Notepad, paste the worker certificate (shown by `INSTALL-LINUX.md` step 4) and save it as `C:\ProgramData\Sunny\worker.crt`. Then store the worker token in Windows Credential Manager. Paste the token when asked; it is not shown or saved in history:
+Open Notepad, paste the worker certificate (shown by `INSTALL-LINUX.md` step 5) and save it as `C:\ProgramData\Sunny\worker.crt`. Then store the worker token in Windows Credential Manager. Paste the token when asked; it is not shown or saved in history:
 
 ```powershell
 cd $HOME\sunny; .\.venv\Scripts\python -c "import getpass, keyring; keyring.set_password('sunny', 'worker-token', getpass.getpass('Worker token: '))"

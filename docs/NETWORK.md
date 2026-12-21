@@ -2,7 +2,7 @@
 
 Goal: the Surface and the T14 reach the internet, the Surface reaches one port on the T14, the Legion reaches the few ports listed below, and nothing on either Sunny network can open a connection into the home LAN.
 
-All steps are done by the owner in the UniFi Network application (10.6.109, Cloud Key at `192.168.1.30`). Menu names can differ slightly between versions; the field names are what matter. **Do not connect the Surface to its Wi-Fi network, or plug the T14 into Flex Mini port 5, until Part D passes**, because the USG routes freely between networks until the rules exist.
+All steps are done by the owner in the UniFi Network application (10.6.109, Cloud Key at `192.168.1.30`). Menu names can differ slightly between versions; the field names are what matter. **Do not connect the Surface or the T14 (Dusk) to their Wi-Fi networks until Part D passes**, because the USG routes freely between networks until the rules exist.
 
 ## Fixed facts
 
@@ -12,7 +12,7 @@ All steps are done by the owner in the UniFi Network application (10.6.109, Clou
 | Home LAN (KLAN) | `192.168.1.0/24`, DHCP `.100` to `.254` |
 | Legion ("Womp") | `192.168.1.222`, Flex Mini port 4 |
 | AI-Windows | VLAN 30, `192.168.30.0/24`, Surface, on its own Wi-Fi network (SSID) tied to VLAN 30 |
-| AI-Linux | VLAN 40, `192.168.40.0/24`, T14, Flex Mini port 5 |
+| AI-Linux | VLAN 40, `192.168.40.0/24`, T14 (Dusk), on its own Wi-Fi network (SSID) tied to VLAN 40 |
 | Surface fixed IP | `192.168.30.10` |
 | T14 fixed IP | `192.168.40.10` |
 | Path to gateway | Flex Mini port 2, meshed AP, Wi-Fi to Hub AP, US-8-150W, USG |
@@ -45,18 +45,18 @@ In Settings, Networks, open AI-Windows and AI-Linux and confirm for each:
 - DHCP server on; DNS server left as the gateway (auto).
 - IPv6 interface type: None.
 - Multicast DNS: off. IGMP snooping: any.
-- AI-Windows: used only by the Surface's own SSID (see Part B2). AI-Linux: not used by any Wi-Fi network.
+- AI-Windows: used only by the Surface's own SSID; AI-Linux: used only by the T14's own SSID (see Part B2).
 
-## Part B2: the Surface's Wi-Fi network
+## Part B2: the Sunny Wi-Fi networks
 
-The Surface has no Ethernet adapter, so it joins VLAN 30 over Wi-Fi. In Settings, WiFi, open the SSID you created for it and check:
+Both laptops join their networks over Wi-Fi: the Surface on an SSID tied to AI-Windows (VLAN 30), the T14 (Dusk) on a separate SSID tied to AI-Linux (VLAN 40). In Settings, WiFi, open each SSID and check:
 
-- Network: **AI-Windows** (VLAN 30). This is what keeps the Surface isolated; the firewall rules work by IP address, so they apply on Wi-Fi exactly as on a cable.
-- Security: WPA2 or WPA3 Personal with a long passphrase used for nothing else. Only the Surface gets it.
+- Network: **AI-Windows** for the Surface's SSID, **AI-Linux** for Dusk's. This is what keeps each laptop isolated; the firewall rules work by IP address, so they apply on Wi-Fi exactly as on a cable.
+- Security: WPA2 or WPA3 Personal, each with its own long passphrase used for nothing else. Only that laptop gets it.
 - Client device isolation: on.
 - Broadcasting APs: all is fine. 5 GHz preferred.
 
-The old Flex Mini port 3 profile can stay as AI-Windows for a future adapter.
+The Flex Mini port 3 and 5 profiles can stay as AI-Windows and AI-Linux for future cables.
 
 ## Part C: create groups
 
@@ -113,15 +113,15 @@ Run these in order. Commands are one line each.
 
 ### F1. VLANs cross the mesh (before plugging in either laptop)
 
-Connect any spare device (a phone is fine) to the Surface's SSID. It should get a `192.168.30.x` address and open a web page, then forget the network on that device. Plug a spare laptop into Flex Mini port 5: it should get `192.168.40.x`. If it gets no address, stop: the mesh link is not carrying the VLANs, and the fix is a cable from the US-8-150W to the Flex Mini or moving the laptops to the US-8-150W.
+Connect any spare device (a phone is fine) to the Surface's SSID. It should get a `192.168.30.x` address and open a web page, then forget the network on that device. Do the same with Dusk's SSID: it should get `192.168.40.x`. If either gives no address, stop and check that the SSID points at the right network.
 
 ### F2. Set fixed IPs for the Sunny laptops
 
 On the Surface, first turn off random hardware addresses so the Fixed IP sticks: Settings, Network and internet, Wi-Fi, Random hardware addresses: Off. Then connect it to its SSID, and in that network's properties set Random hardware addresses to Off as well. Forget the normal home Wi-Fi network (step 4 of `INSTALL-WINDOWS.md` does this).
 
-Plug the T14 into port 5 and turn off its Wi-Fi.
+On Dusk, keep its Wi-Fi MAC fixed and remove every other saved Wi-Fi network (step 2 of `INSTALL-LINUX.md`).
 
-In Client Devices, give the Surface (its Wi-Fi MAC) Fixed IP `192.168.30.10` and the T14 Fixed IP `192.168.40.10`. Reconnect both (turn the Surface's Wi-Fi off and on, unplug and replug the T14's cable).
+In Client Devices, give the Surface Fixed IP `192.168.30.10` and Dusk Fixed IP `192.168.40.10`, both against their Wi-Fi MACs. Reconnect both (turn Wi-Fi off and on).
 
 ### F3. From the Surface (PowerShell)
 
@@ -174,5 +174,5 @@ Paste the output of F3 to F5 into the thread. Claude records them in `TESTING.md
 ## Notes
 
 - The USG-3P is end-of-life and gets no more security updates. These rules work on it today; plan a gateway upgrade.
-- The Surface must only ever join its own SSID. If it joins the home Wi-Fi it leaves the isolated network, which is why step 4 of `INSTALL-WINDOWS.md` deletes every other saved Wi-Fi network. The T14 stays on port 5 with Wi-Fi off.
-- Wi-Fi is less steady than a cable for Remote Desktop and long tasks. A USB Ethernet adapter on Flex Mini port 3 can replace it later with no rule changes.
+- The Surface must only ever join its own SSID. The same goes for Dusk and its SSID. If either joins the home Wi-Fi it leaves the isolated network, which is why the install guides delete every other saved Wi-Fi network.
+- Wi-Fi is less steady than a cable for Remote Desktop and long jobs. Cables on Flex Mini ports 3 and 5 can replace it later with no rule changes.
