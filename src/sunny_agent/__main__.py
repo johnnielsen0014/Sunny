@@ -14,6 +14,8 @@ from claude_agent_sdk import create_sdk_mcp_server
 from sunny_common.claude_auth import scrub_environment
 
 from .approvals import ApprovalBroker
+from .coding import SPECS as CODING_SPECS
+from .coding import WorkerClient, build_coding_tools, credential_manager_token, pinned_context
 from .config import load
 from .permissions import SDK_SERVER, PermissionBridge
 from .policy import Origin, PolicyConfig, PolicyGate
@@ -53,14 +55,25 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         workspace=cfg.workspace,
         user_writable_roots=(str(home / "Downloads"), str(home / "AppData" / "Local" / "Temp"), str(home / "Desktop")),
     )
-    gate = PolicyGate(policy, SPECS, stop)
+    specs = dict(SPECS)
+    coding_tools = []
+    worker = cfg.raw.get("worker", {})
+    cert = Path(worker.get("tls_cert_file", ""))
+    if worker.get("url") and cert.is_file():
+        service, _, name = worker.get("token_credential", "sunny/worker-token").partition("/")
+        client = WorkerClient(worker["url"], lambda: credential_manager_token(service, name), pinned_context(cert))
+        coding_tools = build_coding_tools(client, stop, list(worker.get("repos", [])))
+        specs.update(CODING_SPECS)
+    else:
+        print("Coding worker not configured (worker.url / worker.tls_cert_file); coding tools are off")
+    gate = PolicyGate(policy, specs, stop)
     broker = ApprovalBroker()
     bridge = PermissionBridge(gate, broker, store)
     settings = SessionSettings(model=cfg.model, workspace=cfg.workspace, auth_mode=cfg.auth_mode)
     tools = build_tools(
         DesktopThread(WindowsBackend), FileTools(Path(cfg.workspace)), stop, Path(cfg.workspace) / "screenshots"
     )
-    tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools)
+    tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools + coding_tools)
 
     async def execute(task_id: str, prompt: str, origin: Origin, resume: str | None):
         options = build_options(settings, bridge, tool_server, origin, task_id, resume=resume)
