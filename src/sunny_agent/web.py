@@ -24,6 +24,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Route
 
 from .approvals import ApprovalBroker
+from .chat import ChatService
 from .coding_jobs import NOT_SENT, CodingJobs, public
 from .dusk_status import DuskMonitor
 from .policy import Origin
@@ -71,6 +72,7 @@ def create_app(
     poll_seconds: float = 0.5,
     dusk: DuskMonitor | None = None,
     jobs: CodingJobs | None = None,
+    chat: ChatService | None = None,
     screenshots: ScreenshotView | None = None,
 ) -> Starlette:
     token = token or secrets.token_urlsafe(32)
@@ -149,6 +151,49 @@ def create_app(
             body["queued"] = jobs.activity.get("queued")
         body["attention"] = bool(jobs and jobs.attention())
         return JSONResponse(body, headers={"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"})
+
+    # -- chat mode: conversations without tools ------------------------------------------
+
+    def _no_chat() -> Response:
+        return JSONResponse({"error": "Chat is not available"}, status_code=404)
+
+    async def chats(request: Request) -> Response:
+        if chat is None:
+            return JSONResponse({"chats": []})
+        return JSONResponse({"chats": chat.db.list()})
+
+    async def chat_detail(request: Request) -> Response:
+        if chat is None:
+            return _no_chat()
+        c = chat.db.get(request.path_params["chat_id"])
+        if c is None:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        c = {k: c[k] for k in ("id", "created_at", "updated_at", "title", "state", "detail")}
+        return JSONResponse({"chat": c, "messages": chat.db.messages(c["id"])})
+
+    async def chat_send(request: Request) -> Response:
+        if chat is None:
+            return _no_chat()
+        body = await _json(request)
+        chat_id = request.path_params.get("chat_id")
+        try:
+            chat_id = chat.send(chat_id, str(body.get("text", "")))
+        except KeyError:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        except (ValueError, RuntimeError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        return JSONResponse({"id": chat_id}, status_code=201)
+
+    async def chat_stop(request: Request) -> Response:
+        if chat is None:
+            return _no_chat()
+        return JSONResponse({"stopped": chat.cancel(request.path_params["chat_id"])})
+
+    async def chat_delete(request: Request) -> Response:
+        if chat is None:
+            return _no_chat()
+        chat.cancel(request.path_params["chat_id"])
+        return JSONResponse({"deleted": chat.db.delete(request.path_params["chat_id"])})
 
     def _no_jobs() -> Response:
         return JSONResponse({"error": "Dusk is not configured"}, status_code=404)
@@ -244,6 +289,12 @@ def create_app(
         Route("/api/views/dawn", dawn_view, methods=["GET"]),
         Route("/api/views/dawn/{name}", dawn_image, methods=["GET"]),
         Route("/api/dusk", dusk_status, methods=["GET"]),
+        Route("/api/chats", chats, methods=["GET"]),
+        Route("/api/chats", chat_send, methods=["POST"]),
+        Route("/api/chats/{chat_id}", chat_detail, methods=["GET"]),
+        Route("/api/chats/{chat_id}", chat_delete, methods=["DELETE"]),
+        Route("/api/chats/{chat_id}/messages", chat_send, methods=["POST"]),
+        Route("/api/chats/{chat_id}/stop", chat_stop, methods=["POST"]),
         Route("/api/coding/jobs", coding_jobs, methods=["GET"]),
         Route("/api/coding/jobs/{job_id}/logs", coding_logs, methods=["GET"]),
         Route("/api/coding/jobs/{job_id}/cancel", coding_cancel, methods=["POST"]),

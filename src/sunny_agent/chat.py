@@ -1,0 +1,291 @@
+"""Chat mode: talk ideas through with Claude without starting a task.
+
+A chat is a plain conversation. Claude gets no tools at all (no desktop, files,
+browser or Dusk), so nothing on Dawn or Dusk can change because of a chat.
+When an idea is ready, the owner starts a task from it on purpose.
+
+The same rules as tasks still apply:
+* subscription login only (the init message is checked before any reply is kept);
+* the emergency stop blocks new replies and cancels running ones;
+* reaching the plan's usage limit is shown, never retried in a loop.
+
+Conversations are stored in Sunny's database and continued with the SDK's
+session resume, so they survive page reloads and Sunny restarts.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import sqlite3
+import uuid
+from collections.abc import Callable, Iterator
+from datetime import datetime, timezone
+from typing import Any
+
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    HookMatcher,
+    PermissionResultDeny,
+    RateLimitEvent,
+    ResultMessage,
+    SystemMessage,
+    TextBlock,
+)
+
+from sunny_common.claude_auth import ApiKeyLoginRefused, check_init_message, scrub_environment
+
+from .session import SessionSettings
+from .stopflag import StopFlag
+from .store import Store
+
+log = logging.getLogger("sunny.chat")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS chats (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    title TEXT NOT NULL,
+    session_id TEXT,
+    state TEXT NOT NULL,
+    detail TEXT
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    role TEXT NOT NULL,
+    text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_messages_chat ON chat_messages(chat_id, seq);
+"""
+
+MAX_MESSAGE_CHARS = 20_000
+
+CHAT_PROMPT = (
+    "You are Sunny, talking with your owner in chat mode. This is a conversation for thinking out loud: "
+    "brainstorming new apps, improvements to Sunny, plans and questions. In chat mode you have no tools and "
+    "cannot act: you cannot use Dawn's desktop, files or browser, and you cannot send work to Dusk. Never claim "
+    "to have done, checked or started anything. When an idea is ready to act on, say so and suggest the owner "
+    "start a task from it (the page has a button for that), and offer a clear, complete task description. "
+    "Background: Sunny is the owner's assistant on Dawn, a Windows 11 Surface Book 2. Coding work goes to Dusk, "
+    "an Ubuntu worker that opens draft pull requests on {repos}. Sunny never does banking. Be concise, ask a "
+    "question when it helps, and be honest about uncertainty."
+)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _title(text: str) -> str:
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "Chat")
+    return first[:80]
+
+
+class ChatStore:
+    def __init__(self, store: Store) -> None:
+        self.path = store.path
+        with self._connect() as db:
+            db.executescript(SCHEMA)
+
+    @contextlib.contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def create(self, title: str) -> str:
+        chat_id = uuid.uuid4().hex[:12]
+        now = _now()
+        with self._connect() as db:
+            db.execute("INSERT INTO chats (id, created_at, updated_at, title, state) VALUES (?,?,?,?,?)",
+                       (chat_id, now, now, title, "idle"))
+        return chat_id
+
+    def add(self, chat_id: str, role: str, text: str) -> int:
+        with self._connect() as db:
+            cur = db.execute("INSERT INTO chat_messages (chat_id, at, role, text) VALUES (?,?,?,?)",
+                             (chat_id, _now(), role, text))
+            db.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (_now(), chat_id))
+            return int(cur.lastrowid)
+
+    def update(self, chat_id: str, **fields: Any) -> None:
+        allowed = {"title", "session_id", "state", "detail"}
+        if set(fields) - allowed:
+            raise ValueError("unknown chat field")
+        with self._connect() as db:
+            db.execute(f"UPDATE chats SET {', '.join(k + ' = ?' for k in fields)}, updated_at = ? WHERE id = ?",
+                       [*fields.values(), _now(), chat_id])
+
+    def get(self, chat_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute("SELECT id, created_at, updated_at, title, state FROM chats ORDER BY updated_at DESC LIMIT ?",
+                              (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def messages(self, chat_id: str) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute("SELECT seq, at, role, text FROM chat_messages WHERE chat_id = ? ORDER BY seq",
+                              (chat_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete(self, chat_id: str) -> bool:
+        with self._connect() as db:
+            db.execute("DELETE FROM chat_messages WHERE chat_id = ?", (chat_id,))
+            return db.execute("DELETE FROM chats WHERE id = ?", (chat_id,)).rowcount > 0
+
+    def recover_after_restart(self) -> None:
+        with self._connect() as db:
+            db.execute("UPDATE chats SET state = 'idle', detail = 'Sunny restarted before the reply finished' "
+                       "WHERE state = 'thinking'")
+
+
+def chat_options(settings: SessionSettings, repos: list[str] | None, resume: str | None) -> ClaudeAgentOptions:
+    """No tools, no MCP servers, no settings files; every tool request is refused in code."""
+
+    async def deny_all(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                       "permissionDecisionReason": "Chat mode has no tools"}}
+
+    async def can_use_tool(tool_name: str, tool_input: dict[str, Any], context: Any):
+        return PermissionResultDeny(message="Chat mode has no tools")
+
+    return ClaudeAgentOptions(
+        tools=[],
+        mcp_servers={},
+        strict_mcp_config=True,
+        setting_sources=[],
+        skills=[],
+        system_prompt=CHAT_PROMPT.format(repos=", ".join(repos or []) or "the owner's allowed repositories"),
+        model=settings.model,
+        cwd=settings.workspace,
+        resume=resume,
+        can_use_tool=can_use_tool,
+        hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[deny_all], timeout=30, on_failure="block")]},
+    )
+
+
+class ChatService:
+    def __init__(
+        self,
+        store: Store,
+        stop: StopFlag,
+        settings: SessionSettings,
+        repos: list[str] | None = None,
+        client_factory: Callable[[ClaudeAgentOptions], Any] = ClaudeSDKClient,
+    ) -> None:
+        self.store = store
+        self.db = ChatStore(store)
+        self.db.recover_after_restart()
+        self.stop = stop
+        self.settings = settings
+        self.repos = repos
+        self.client_factory = client_factory
+        self._running: dict[str, asyncio.Task] = {}
+
+    def send(self, chat_id: str | None, text: str) -> str:
+        """Store the owner's message and start Claude's reply in the background. Returns the chat id."""
+        text = text.strip()
+        if not text:
+            raise ValueError("The message is empty")
+        if len(text) > MAX_MESSAGE_CHARS:
+            raise ValueError("The message is too long")
+        if self.stop.is_set():
+            raise RuntimeError("Emergency stop is active; resume before chatting")
+        if chat_id is None:
+            chat_id = self.db.create(_title(text))
+        else:
+            chat = self.db.get(chat_id)
+            if chat is None:
+                raise KeyError("No such chat")
+            if chat_id in self._running and not self._running[chat_id].done():
+                raise RuntimeError("Sunny is still replying in this chat")
+        self.db.add(chat_id, "user", text)
+        self.db.update(chat_id, state="thinking", detail=None)
+        self.store.log(None, "chat", data={"chat": chat_id})  # wakes the page's event stream
+        self._running[chat_id] = asyncio.get_running_loop().create_task(self._reply(chat_id, text))
+        return chat_id
+
+    def cancel(self, chat_id: str) -> bool:
+        t = self._running.get(chat_id)
+        if t and not t.done():
+            t.cancel()
+            return True
+        return False
+
+    def cancel_all(self) -> None:
+        for chat_id in list(self._running):
+            self.cancel(chat_id)
+
+    def busy(self, chat_id: str) -> bool:
+        t = self._running.get(chat_id)
+        return bool(t and not t.done())
+
+    async def wait_idle(self) -> None:
+        pending = [t for t in self._running.values() if not t.done()]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    async def _reply(self, chat_id: str, text: str) -> None:
+        chat = self.db.get(chat_id) or {}
+        state, detail = "idle", None
+        try:
+            reply, session_id, state, detail = await self._ask(text, chat.get("session_id"))
+            if session_id:
+                self.db.update(chat_id, session_id=session_id)
+            if reply:
+                self.db.add(chat_id, "assistant", reply)
+        except asyncio.CancelledError:
+            state, detail = "idle", "Reply stopped"
+        except Exception as exc:  # noqa: BLE001 - a chat failure never affects anything else
+            log.exception("Chat reply failed")
+            state, detail = "error", f"The reply failed ({type(exc).__name__})"
+        finally:
+            self.db.update(chat_id, state=state, detail=detail)
+            self.store.log(None, "chat", data={"chat": chat_id})
+
+    async def _ask(self, text: str, resume: str | None) -> tuple[str, str | None, str, str | None]:
+        scrub_environment()
+        options = chat_options(self.settings, self.repos, resume)
+        texts: list[str] = []
+        session_id: str | None = None
+        login_checked = False
+        state, detail = "idle", None
+        async with self.client_factory(options) as client:
+            await client.query(text)
+            async for message in client.receive_response():
+                if isinstance(message, SystemMessage) and message.subtype == "init":
+                    try:
+                        check_init_message(message.data, self.settings.auth_mode)
+                    except ApiKeyLoginRefused as exc:
+                        return "", None, "error", str(exc)
+                    login_checked = True
+                    session_id = message.data.get("session_id")
+                    continue
+                if not login_checked:
+                    return "", None, "error", "The session answered before its login could be checked"
+                if isinstance(message, AssistantMessage):
+                    texts.extend(b.text for b in message.content if isinstance(b, TextBlock))
+                elif isinstance(message, RateLimitEvent) and message.rate_limit_info.status == "rejected":
+                    state, detail = "usage_limit", "The Claude plan's usage limit is reached; try again later"
+                elif isinstance(message, ResultMessage):
+                    session_id = message.session_id or session_id
+                    if message.is_error and state != "usage_limit":
+                        state, detail = "error", "Claude could not reply"
+        if not login_checked:
+            return "", None, "error", "The session ended without an init message"
+        return "\n\n".join(t for t in texts if t.strip()), session_id, state, detail
