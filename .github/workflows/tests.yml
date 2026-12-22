@@ -70,6 +70,20 @@ jobs:
           if (-not (Select-String $cfg -Pattern '^poll_seconds = 15' -Quiet)) { throw "other keys lost" }
           & "$env:RUNNER_TEMP\sunny\.venv\Scripts\python.exe" -c "import tomllib,sys; c=tomllib.load(open(sys.argv[1],'rb'))['worker']; assert c['tls_cert_file']=='C:\\ProgramData\\Sunny\\worker.crt', c; assert c['repos']==['johnnielsen0014/sunny']" $cfg
           if ($LASTEXITCODE -ne 0) { throw "config does not parse as expected" }
+      - name: Update while a program started from the install folder is still running
+        shell: powershell
+        run: |
+          # Like the Claude program Sunny starts from .venv for a chat: it locks the folder until it is stopped.
+          $held = "$env:RUNNER_TEMP\sunny\.venv\Scripts\held-test.exe"
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" $held
+          $p = Start-Process $held -ArgumentList "-n 600 127.0.0.1" -WindowStyle Hidden -PassThru
+          Start-Sleep -Seconds 1
+          try { Rename-Item "$env:RUNNER_TEMP\sunny" "sunny-lockcheck" -ErrorAction Stop; Rename-Item "$env:RUNNER_TEMP\sunny-lockcheck" "sunny"; Write-Host "note: this runner does not lock the folder" } catch { Write-Host "folder is locked, as on Dawn" }
+          powershell -ExecutionPolicy Bypass -File scripts/update-sunny.ps1 -Branch "${{ github.head_ref || github.ref_name }}" -Root "$env:RUNNER_TEMP\sunny" -NoStart
+          if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { throw "the program running from the install folder was not stopped" }
+          if (Test-Path $held) { throw "the update did not replace the install" }
+          & "$env:RUNNER_TEMP\sunny\.venv\Scripts\python.exe" -c "import sunny_agent.memory"
+          if ($LASTEXITCODE -ne 0) { throw "new install does not import" }
       - name: Roll back
         shell: powershell
         run: |
