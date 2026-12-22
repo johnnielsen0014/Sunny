@@ -104,6 +104,10 @@ class PolicyConfig:
     extra_ask_domains: tuple[str, ...] = ()
 
 
+# Stopping work must stay possible while the emergency stop is active.
+ALLOWED_DURING_STOP = frozenset({"coding.cancel_task"})
+
+
 @dataclass
 class PolicyGate:
     config: PolicyConfig
@@ -112,7 +116,7 @@ class PolicyGate:
     normalize: Callable[[str], str] = field(default=lambda p: ntpath.normcase(ntpath.normpath(p)))
 
     def evaluate(self, call: ToolCall) -> Decision:
-        if self.stop.is_set():
+        if self.stop.is_set() and call.tool not in ALLOWED_DURING_STOP:
             return Decision(Verdict.DENY, f"Emergency stop is active: {self.stop.reason()}")
 
         spec = self.specs.get(call.tool)

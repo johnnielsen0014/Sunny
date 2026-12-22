@@ -335,16 +335,16 @@ def test_api_dusk_needs_the_page_token_and_host(tmp_path):
     assert c.get("/api/dusk", headers={"X-Sunny-Token": "wrong"}).status_code == 403
     assert c.get("/api/dusk", headers={**H, "Host": "evil.example"}).status_code == 403
     r = c.get("/api/dusk", headers=H)
-    assert r.status_code == 200 and r.json() == {"status": "not_configured"}
+    assert r.status_code == 200 and r.json() == {"status": "not_configured", "attention": False}
     assert "no-store" in r.headers["cache-control"]
 
 
 def test_api_dusk_reports_live_worker_without_leaking_anything(tmp_path, worker_app):
     wc = client_for(worker_app)
     c = page(tmp_path, DuskMonitor(wc.health))
-    assert c.get("/api/dusk", headers=H).json() == {"status": "checking"}
+    assert c.get("/api/dusk", headers=H).json()["status"] == "checking"
     r = c.get("/api/dusk?refresh=1", headers=H)
-    assert r.json() == {"status": "online"}
+    assert r.json()["status"] == "online"
     assert TOKEN not in r.text and "worker" not in r.text and "Bearer" not in r.text
 
 
@@ -354,7 +354,7 @@ def test_api_dusk_hides_error_text(tmp_path):
 
     c = page(tmp_path, DuskMonitor(client_for(handler=handler).health))
     r = c.get("/api/dusk?refresh=1", headers=H)
-    assert r.json() == {"status": "unreachable"}
+    assert r.json()["status"] == "unreachable"
     assert TOKEN not in r.text and "192.168" not in r.text
 
 
@@ -372,7 +372,7 @@ def test_other_page_features_still_work_with_dusk(tmp_path):
     c = page(tmp_path, DuskMonitor(None))
     assert c.post("/api/tasks", json={"prompt": "hi"}, headers=H).status_code == 201
     assert c.post("/api/stop", headers=H).json() == {"stopped": True}
-    assert c.get("/api/dusk", headers=H).json() == {"status": "not_configured"}
+    assert c.get("/api/dusk", headers=H).json()["status"] == "not_configured"
 
 
 def test_command_line_check_without_worker_config(tmp_path, capsys):

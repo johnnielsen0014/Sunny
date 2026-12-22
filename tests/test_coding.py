@@ -9,7 +9,9 @@ import httpx
 import pytest
 import uvicorn
 
-from sunny_agent.coding import SPECS, WorkerClient, build_coding_tools, idempotency_key, pinned_context
+from sunny_agent.coding import SPECS, WorkerClient, idempotency_key, pinned_context
+from sunny_agent.coding_jobs import CodingJobs, build_coding_tools
+from sunny_agent.store import Store
 from sunny_agent.permissions import sunny_tool_name
 from sunny_agent.stopflag import StopFlag
 from sunny_common.states import TaskState
@@ -33,7 +35,8 @@ def tools_for(app, tmp_path, token=TOKEN):
     client = WorkerClient("http://worker", lambda: token, verify=True)
     client.transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 5000))
     stop = StopFlag(tmp_path / "STOP")
-    return {t.name: t for t in build_coding_tools(client, stop, [REPO])}, stop
+    jobs = CodingJobs(client, Store(tmp_path / "s.db"), stop, [REPO])
+    return {t.name: t for t in build_coding_tools(jobs, "task1")}, stop
 
 
 def call(tools, name, **args):
@@ -54,16 +57,16 @@ def test_submit_status_result_end_to_end(worker, tmp_path):
     tools, _ = tools_for(app, tmp_path)
     out = call(tools, "coding_submit_task", repo=REPO, instructions="Fix the typo in README")
     assert not out.get("is_error"), text(out)
-    job_id = text(out).split()[1]
+    job_id = text(out).split("Job ")[1].split()[0]
     again = call(tools, "coding_submit_task", repo=REPO, instructions="Fix the typo in README")
-    assert "already submitted" in text(again)
+    assert job_id in text(again) and len(store.list()) == 1
     assert "queued" in text(call(tools, "coding_get_status", job_id=job_id))
 
     store.set_state(job_id, TaskState.RUNNING)
     store.set_state(job_id, TaskState.COMPLETED, "Draft PR opened", pr_url="https://github.com/owner/demo/pull/7",
                     result={"tests": {"ran": True, "passed": True}, "claude": {"summary": "Fixed it"}})
     res = text(call(tools, "coding_get_result", job_id=job_id))
-    assert "pull/7" in res and "Tests: passed" in res and "UNTRUSTED" in res
+    assert "pull/7" in res and "Tests: passed" in res and "UNTRUSTED" in res and "Fixed it" in res
     assert job_id in text(call(tools, "coding_list_tasks"))
 
 
@@ -72,22 +75,24 @@ def test_disallowed_repo_and_stop(worker, tmp_path):
     assert call(tools, "coding_submit_task", repo="evil/repo", instructions="x").get("is_error")
     stop.set("t")
     assert call(tools, "coding_list_tasks").get("is_error")
+    assert call(tools, "coding_submit_task", repo=REPO, instructions="x").get("is_error")
 
 
 def test_wrong_token_is_reported(worker, tmp_path):
     tools, _ = tools_for(worker[0], tmp_path, token="w" * 40)
-    out = call(tools, "coding_list_tasks")
-    assert out.get("is_error") and "401" in text(out)
+    out = call(tools, "coding_submit_task", repo=REPO, instructions="x")
+    assert out.get("is_error") and "rejected Sunny's worker token" in text(out)
 
 
 def test_missing_token_is_reported(worker, tmp_path):
     tools, _ = tools_for(worker[0], tmp_path, token=None)
-    assert "Credential Manager" in text(call(tools, "coding_list_tasks"))
+    assert "Credential Manager" in text(call(tools, "coding_submit_task", repo=REPO, instructions="x"))
 
 
 def test_idempotency_key_is_stable():
     assert idempotency_key("a/b", "main", "x") == idempotency_key("a/b", "main", "x")
     assert idempotency_key("a/b", "main", "x") != idempotency_key("a/b", "dev", "x")
+    assert idempotency_key("a/b", "main", "x", "t1") != idempotency_key("a/b", "main", "x", "t2")
 
 
 def _cert(tmp_path, name):

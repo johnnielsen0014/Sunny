@@ -61,3 +61,6 @@ Each decision records what was chosen and why. Dates are when the owner confirme
 ## ADR-016: Live Dusk status in the header (2026-12-22)
 **Decision:** One background check in Sunny calls the worker's authenticated `GET /health` every 10 seconds (3 second timeout, the pinned certificate, the token from Credential Manager). The page reads only a fixed status word from `/api/dusk`, behind the page token. The browser never contacts Dusk or sees the token. A result older than 35 seconds is shown as "Status unknown", never as a stale green.
 **Reason:** John wants to see at a glance whether coding jobs can run. Online means the worker service answered an authenticated check. It does not cover Claude usage limits or GitHub access.
+
+## ADR-017: Sunny tracks Dusk jobs itself (2026-12-22)
+**Decision:** Every coding job Sunny submits is recorded in Sunny's SQLite database and followed by a background loop using the worker API, not by Claude. Finish notices are written once (a `notified` flag survives restarts). Cancellation is reported only when Dusk confirms it, and `coding.cancel_task` is the one tool allowed during an emergency stop. Losing contact never marks a job failed or resubmits it. See `DUSK-INTEGRATION.md`.

@@ -16,7 +16,8 @@ from sunny_common.claude_auth import scrub_environment
 
 from .approvals import ApprovalBroker
 from .coding import SPECS as CODING_SPECS
-from .coding import build_coding_tools, worker_from_config
+from .coding import worker_from_config
+from .coding_jobs import CodingJobs, build_coding_tools
 from .config import load
 from .dusk_status import DuskMonitor
 from .doctor import report, run_checks
@@ -67,11 +68,11 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         denied_domains=tuple(cfg.raw.get("browser", {}).get("denied_domains", [])),
     )
     specs = {**SPECS, **BROWSER_SPECS}
-    coding_tools = []
+    jobs: CodingJobs | None = None
     worker = cfg.raw.get("worker", {})
     client, worker_state = worker_from_config(worker)
     if client is not None:
-        coding_tools = build_coding_tools(client, stop, list(worker.get("repos", [])))
+        jobs = CodingJobs(client, store, stop, list(worker.get("repos", [])), interval=float(worker.get("poll_seconds", 10)))
         specs.update(CODING_SPECS)
         dusk = DuskMonitor(client.health)
     elif worker_state == "certificate":
@@ -88,7 +89,8 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     gate = PolicyGate(policy, specs, stop)
     broker = ApprovalBroker()
     bridge = PermissionBridge(gate, broker, store)
-    settings = SessionSettings(model=cfg.model, workspace=cfg.workspace, auth_mode=cfg.auth_mode)
+    settings = SessionSettings(model=cfg.model, workspace=cfg.workspace, auth_mode=cfg.auth_mode,
+                               coding_repos=jobs.repos if jobs else None)
     desktop = DesktopThread(WindowsBackend)
     # Preflight on the desktop thread itself, so the backend it builds is the one the tools reuse.
     checks = await desktop.run(lambda: run_checks(desktop._get))
@@ -105,14 +107,18 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         Path(cfg.workspace) / "browser-profile", gate.url_denied, channel=browser_cfg.get("channel", "msedge")
     )
     tools += build_browser_tools(browser, stop)
-    tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools + coding_tools)
 
     async def execute(task_id: str, prompt: str, origin: Origin, resume: str | None):
+        # The coding tools are bound to this task, so every Dusk job is tracked against it.
+        coding_tools = build_coding_tools(jobs, task_id) if jobs else []
+        tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools + coding_tools)
         options = build_options(settings, bridge, tool_server, origin, task_id, resume=resume)
         return await run_task(prompt, task_id, store, options, settings)
 
     runner = TaskRunner(store, broker, stop, execute)
-    app = create_app(store, broker, stop, runner, dusk=dusk)
+    if jobs is not None:
+        runner.on_cancel = lambda task_id: jobs.cancel_all() if task_id is None else jobs.cancel_for_task(task_id)
+    app = create_app(store, broker, stop, runner, dusk=dusk, jobs=jobs)
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.ui_bind, port=cfg.ui_port, log_level="warning"))
     servers = [server]
     mira = cfg.raw.get("mira_listener", {})
@@ -133,6 +139,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         print("Mira listener is off (mira_listener.enabled or its certificate is missing)")
     watcher = asyncio.create_task(watch_stop_file(stop, runner))
     dusk_loop = asyncio.create_task(dusk.run())
+    jobs_loop = asyncio.create_task(jobs.run()) if jobs else None
     url = f"http://127.0.0.1:{cfg.ui_port}/"
     print(f"Sunny is running at {url} (log: {log_path})")
     if open_browser:
@@ -147,6 +154,10 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await dusk_loop
         await dusk.stop()
+        if jobs_loop is not None:
+            jobs_loop.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await jobs_loop
 
 
 def main(argv: list[str] | None = None) -> int:

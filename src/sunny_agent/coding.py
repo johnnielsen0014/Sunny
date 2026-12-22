@@ -49,8 +49,40 @@ def credential_manager_token(service: str = "sunny", name: str = "worker-token")
     return keyring.get_password(service, name)
 
 
-def idempotency_key(repo: str, base_branch: str, instructions: str) -> str:
-    return hashlib.sha256(f"{repo}\n{base_branch}\n{instructions}".encode()).hexdigest()[:32]
+def idempotency_key(repo: str, base_branch: str, instructions: str, task_id: str = "") -> str:
+    """Same Sunny task + same request = same key, so retries and reconnects never create a second job."""
+    return hashlib.sha256(f"{task_id}\n{repo}\n{base_branch}\n{instructions}".encode()).hexdigest()[:32]
+
+
+class WorkerError(RuntimeError):
+    """The worker answered with an error status. ``status`` is the HTTP code (0 if no answer)."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def explain(exc: BaseException) -> str:
+    """A short, safe explanation for the owner. Never includes tokens or raw tracebacks."""
+    if isinstance(exc, WorkerError):
+        if exc.status == 0:
+            return "The worker token is missing from Windows Credential Manager (sunny / worker-token)."
+        if exc.status == 401:
+            return "Dusk rejected Sunny's worker token. Check the token in Credential Manager (sunny / worker-token)."
+        if exc.status == 403:
+            return "Dusk refused this computer (access denied)."
+        if exc.status == 400 and "allowlist" in str(exc):
+            return "Dusk does not allow that repository."
+        if exc.status == 404:
+            return "Dusk has no job with that id."
+        return f"Dusk returned an error ({exc.status})."
+    if isinstance(exc, httpx.TimeoutException):
+        return "Dusk did not answer in time (it may be offline or busy)."
+    if isinstance(exc, httpx.TransportError):
+        if _is_tls_failure(exc):
+            return "Dusk's certificate did not match the trusted worker certificate."
+        return "Dusk is unreachable (offline, asleep or no network)."
+    return "Sunny could not talk to Dusk."
 
 
 class WorkerClient:
@@ -62,16 +94,21 @@ class WorkerClient:
         self.transport: httpx.AsyncBaseTransport | None = None  # tests inject one
 
     async def _request(self, method: str, path: str, **kw: Any) -> dict[str, Any]:
-        tok = self.token()
+        tok = await asyncio.to_thread(self.token)
         if not tok:
-            raise RuntimeError("Worker token not found in Windows Credential Manager (sunny / worker-token)")
+            raise WorkerError(0, "Worker token not found in Windows Credential Manager (sunny / worker-token)")
         async with httpx.AsyncClient(
             base_url=self.base_url, verify=self.verify, timeout=self.timeout, transport=self.transport
         ) as client:
             r = await client.request(method, path, headers={"Authorization": f"Bearer {tok}"}, **kw)
-        data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+        try:
+            data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+        except ValueError:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
         if r.status_code >= 400:
-            raise RuntimeError(f"Worker refused ({r.status_code}): {data.get('error', r.text[:200])}")
+            raise WorkerError(r.status_code, f"Worker refused ({r.status_code}): {str(data.get('error', ''))[:200]}")
         return data
 
     async def health(self, timeout: float = 3.0) -> str:
@@ -110,8 +147,8 @@ class WorkerClient:
             return "unknown"
         return "online" if isinstance(body, dict) and body.get("ok") is True else "unknown"
 
-    async def submit(self, repo: str, base_branch: str, instructions: str) -> dict[str, Any]:
-        body = {"idempotency_key": idempotency_key(repo, base_branch, instructions), "repo": repo,
+    async def submit(self, repo: str, base_branch: str, instructions: str, key: str | None = None) -> dict[str, Any]:
+        body = {"idempotency_key": key or idempotency_key(repo, base_branch, instructions), "repo": repo,
                 "base_branch": base_branch, "instructions": instructions}
         return await self._request("POST", "/jobs", json=body)
 
@@ -164,75 +201,3 @@ def _is_tls_failure(exc: BaseException) -> bool:
     return "CERTIFICATE_VERIFY_FAILED" in text or "SSL" in text and "CERTIFICATE" in text
 
 
-def _text(t: str) -> dict[str, Any]:
-    return {"content": [{"type": "text", "text": t}]}
-
-
-def _error(t: str) -> dict[str, Any]:
-    return {"content": [{"type": "text", "text": t}], "is_error": True}
-
-
-def build_coding_tools(client: WorkerClient, stop: StopFlag, repos: list[str]) -> list[SdkMcpTool]:
-    def guarded(fn):
-        async def wrapper(args):
-            if stop.is_set():
-                return _error(f"Emergency stop is active: {stop.reason()}")
-            try:
-                return await fn(args)
-            except Exception as exc:  # noqa: BLE001
-                return _error(f"{type(exc).__name__}: {exc}")
-        return wrapper
-
-    repo_list = ", ".join(repos) or "(none configured)"
-
-    @tool(
-        "coding_submit_task",
-        f"Send a coding job to the worker on the T14. It returns at once with a job id; the worker opens a draft PR. Repos: {repo_list}.",
-        {"type": "object", "properties": {"repo": {"type": "string"}, "instructions": {"type": "string"},
-                                          "base_branch": {"type": "string"}}, "required": ["repo", "instructions"]},
-    )
-    @guarded
-    async def coding_submit_task(args):
-        repo = str(args["repo"])
-        if repo not in repos:
-            return _error(f"{repo} is not an allowed repository. Allowed: {repo_list}")
-        r = await client.submit(repo, str(args.get("base_branch") or "main"), str(args["instructions"]))
-        note = "" if r.get("created", True) else " (this exact job was already submitted)"
-        return _text(f"Job {r['id']} queued{note}. Check it later with coding_get_status.")
-
-    @tool("coding_get_status", "Get a coding job's state.", {"job_id": str})
-    @guarded
-    async def coding_get_status(args):
-        j = await client.job(str(args["job_id"]))
-        return _text(f"Job {j['id']}: {j['state']}. {j.get('detail') or ''} {j.get('pr_url') or ''}".strip())
-
-    @tool("coding_get_result", "Get a finished coding job's result: PR link, test outcome and Claude's summary.", {"job_id": str})
-    @guarded
-    async def coding_get_result(args):
-        j = await client.job(str(args["job_id"]))
-        res = j.get("result") or {}
-        tests = res.get("tests") or {}
-        summary = (res.get("claude") or {}).get("summary", "")
-        lines = [f"State: {j['state']}", f"PR: {j.get('pr_url') or 'none'}",
-                 f"Tests: {'not run' if not tests.get('ran') else ('passed' if tests.get('passed') else 'FAILED')}"]
-        return _text("\n".join(lines) + "\n" + UNTRUSTED + summary)
-
-    @tool("coding_get_logs", "Get a coding job's log lines.", {"job_id": str})
-    @guarded
-    async def coding_get_logs(args):
-        logs = (await client.logs(str(args["job_id"])))["logs"]
-        return _text(UNTRUSTED + "\n".join(f"{l['at']} {l['line']}" for l in logs[-200:]))
-
-    @tool("coding_list_tasks", "List recent coding jobs.", {})
-    @guarded
-    async def coding_list_tasks(args):
-        jobs = (await client.jobs())["jobs"]
-        return _text("\n".join(f"{j['id']} {j['state']} {j['repo']} {j.get('pr_url') or ''}" for j in jobs) or "No jobs")
-
-    @tool("coding_cancel_task", "Cancel a coding job.", {"job_id": str})
-    @guarded
-    async def coding_cancel_task(args):
-        r = await client.cancel(str(args["job_id"]))
-        return _text("Cancelled" if r.get("cancelled") else "Nothing to cancel (already finished?)")
-
-    return [coding_submit_task, coding_get_status, coding_get_result, coding_get_logs, coding_list_tasks, coding_cancel_task]
