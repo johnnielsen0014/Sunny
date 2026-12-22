@@ -136,7 +136,7 @@ Get the code and install it:
 git clone https://github.com/johnnielsen0014/sunny.git $HOME\sunny; cd $HOME\sunny; py -3.12 -m venv .venv; .\.venv\Scripts\python -m pip install -e .; Copy-Item config.example.toml config.toml
 ```
 
-To update an existing copy later (a copy installed before December 2026 should follow [DEPLOY-DAWN.md](DEPLOY-DAWN.md) instead):
+To update later, use the one-line updater in [DEPLOY-DAWN.md](DEPLOY-DAWN.md). The manual way is:
 
 ```powershell
 cd $HOME\sunny; git pull; .\.venv\Scripts\python -m pip install -e .
