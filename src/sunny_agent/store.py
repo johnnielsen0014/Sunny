@@ -149,6 +149,13 @@ class Store:
                 )
             return [dict(r) for r in rows]
 
+    def last_event(self, task_id: str, kind: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM events WHERE task_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1", (task_id, kind)
+            ).fetchone()
+        return dict(row) if row else None
+
     def record_approval(
         self, task_id: str | None, tool: str, fingerprint: str, decision: str, reason: str | None = None
     ) -> None:
