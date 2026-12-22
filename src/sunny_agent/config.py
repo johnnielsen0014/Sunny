@@ -28,7 +28,7 @@ class AgentConfig:
 
 
 def load(path: Path) -> AgentConfig:
-    raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    raw = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))  # tolerate a BOM from Notepad or PowerShell
     agent = raw.get("agent", {})
     claude = raw.get("claude", {})
     limits = raw.get("limits", {})

@@ -114,9 +114,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check the Dusk coding worker once, the same way Sunny's header does")
     parser.add_argument("--config", type=Path, default=Path("config.toml"))
     args = parser.parse_args(argv)
-    client, state = worker_from_config(load(args.config).raw.get("worker", {}))
+    worker = load(args.config).raw.get("worker", {})
+    client, state = worker_from_config(worker)
     status = asyncio.run(client.health()) if client is not None else state
     print(f"Dusk · {LABELS.get(status, 'Status unknown')} ({status})")
+    if status == "not_configured":
+        cert = str(worker.get("tls_cert_file", "")).strip()
+        if not worker:
+            print("  config.toml has no [worker] section")
+        elif not str(worker.get("url", "")).strip():
+            print("  [worker] has no url")
+        elif not cert:
+            print("  [worker] has no tls_cert_file" + (" (it still has the old tls_pin_sha256)" if "tls_pin_sha256" in worker else ""))
+        else:
+            print(f"  the certificate file {cert} does not exist")
     return 0 if status == "online" else 1
 
 
