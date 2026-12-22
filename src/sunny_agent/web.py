@@ -24,6 +24,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Route
 
 from .approvals import ApprovalBroker
+from .dusk_status import DuskMonitor
 from .policy import Origin
 from .runner import TaskRunner
 from .stopflag import StopFlag
@@ -66,8 +67,10 @@ def create_app(
     runner: TaskRunner,
     token: str | None = None,
     poll_seconds: float = 0.5,
+    dusk: DuskMonitor | None = None,
 ) -> Starlette:
     token = token or secrets.token_urlsafe(32)
+    dusk = dusk or DuskMonitor(None)
     page = resources.files("sunny_agent.static").joinpath("index.html").read_text(encoding="utf-8")
     page = page.replace("__SUNNY_TOKEN__", token)
 
@@ -126,6 +129,17 @@ def create_app(
         store.log(None, "resume", data={"by": "owner"})
         return JSONResponse({"stopped": False})
 
+    async def dusk_status(request: Request) -> Response:
+        # Only a fixed status word leaves this endpoint: no token, URL, certificate path or error text.
+        if request.query_params.get("refresh") == "1":
+            try:
+                status = await asyncio.wait_for(dusk.refresh_if_old(), timeout=5)
+            except asyncio.TimeoutError:
+                status = dusk.status()
+        else:
+            status = dusk.status()
+        return JSONResponse({"status": status}, headers={"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"})
+
     async def stream(request: Request) -> Response:
         after = int(request.query_params.get("after", "0") or 0)
 
@@ -155,6 +169,7 @@ def create_app(
         Route("/api/stop", press_stop, methods=["POST"]),
         Route("/api/resume", resume, methods=["POST"]),
         Route("/api/stream", stream, methods=["GET"]),
+        Route("/api/dusk", dusk_status, methods=["GET"]),
     ]
     return Starlette(routes=routes, middleware=[Middleware(Guard, token=token)])
 

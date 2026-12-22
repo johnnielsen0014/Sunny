@@ -21,3 +21,31 @@ jobs:
         run: python -m pip install -e ".[test]"
       - name: Run tests
         run: python -m pytest -q
+
+  updater:
+    # Runs the one-command Dawn updater for real: fresh install, update over it, then roll back.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: First install
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File scripts/update-sunny.ps1 -Branch "${{ github.head_ref || github.ref_name }}" -Root "$env:RUNNER_TEMP\sunny" -NoStart
+      - name: Update over it (keeps config.toml, makes a backup)
+        shell: powershell
+        run: |
+          Add-Content "$env:RUNNER_TEMP\sunny\config.toml" "`n# local-marker"
+          powershell -ExecutionPolicy Bypass -File scripts/update-sunny.ps1 -Branch "${{ github.head_ref || github.ref_name }}" -Root "$env:RUNNER_TEMP\sunny" -NoStart
+          if (-not (Select-String "$env:RUNNER_TEMP\sunny\config.toml" -Pattern "local-marker" -Quiet)) { throw "config.toml was not kept" }
+          if (-not (Select-String "$env:RUNNER_TEMP\sunny\config.toml" -Pattern "^\[worker\]" -Quiet)) { throw "no [worker] section" }
+          if (@(Get-ChildItem $env:RUNNER_TEMP -Directory -Filter "sunny-backup-*").Count -lt 1) { throw "no backup made" }
+          & "$env:RUNNER_TEMP\sunny\.venv\Scripts\python.exe" -c "import sunny_agent.dusk_status, sunny_agent.doctor"
+          if ($LASTEXITCODE -ne 0) { throw "new install does not import" }
+      - name: Roll back
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts/update-sunny.ps1 -Root "$env:RUNNER_TEMP\sunny" -Rollback -NoStart
+          if (@(Get-ChildItem $env:RUNNER_TEMP -Directory -Filter "sunny-failed-*").Count -lt 1) { throw "rollback did not move the current install aside" }
