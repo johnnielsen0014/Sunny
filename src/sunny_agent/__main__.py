@@ -19,7 +19,7 @@ from .awareness import SPECS as AWARENESS_SPECS
 from .awareness import Awareness, build_chat_tools
 from .memory import SPECS as MEMORY_SPECS
 from .memory import MemoryStore, build_memory_tools
-from .vault import DEFAULT_MODEL, SYNC_SECONDS, FastEmbedder, Vault, build_vault_tools, chat_note, task_note
+from .vault import DEFAULT_MODEL, IDLE_UNLOAD_SECONDS, SYNC_SECONDS, FastEmbedder, Vault, build_vault_tools, chat_note, task_note
 from .vault import SPECS as VAULT_SPECS
 from .coding import SPECS as CODING_SPECS
 from .chat import ChatService, ChatStore
@@ -70,16 +70,25 @@ def vault_from_config(cfg, store: Store, stop: StopFlag) -> Vault:
     return vault
 
 
-async def keep_vault_indexed(vault: Vault, every: float = SYNC_SECONDS) -> None:
-    """Index the vault at startup (the first run downloads the model), then pick up edits every few minutes."""
+async def keep_vault_indexed(vault: Vault, every: float = SYNC_SECONDS, tick: float = 60, first: float = 30) -> None:
+    """Index the vault shortly after startup (the first run downloads the model), then pick up edits every few
+    minutes, and unload the model when it has been idle, so it holds no memory while unused."""
+    await asyncio.sleep(first)  # let Sunny finish starting before the heavy first index
+    waited = every
     while True:
-        try:
-            counts = await asyncio.to_thread(vault.sync)
-            if counts["indexed"] or counts["removed"]:
-                log.info("Vault indexed: %s", counts)
-        except Exception:  # noqa: BLE001 - indexing never stops Sunny
-            log.exception("Vault indexing failed")
-        await asyncio.sleep(every)
+        if waited >= every:
+            waited = 0.0
+            try:
+                counts = await asyncio.to_thread(vault.sync)
+                if counts["indexed"] or counts["removed"]:
+                    log.info("Vault indexed: %s", counts)
+            except Exception:  # noqa: BLE001 - indexing never stops Sunny
+                log.exception("Vault indexing failed")
+        release = getattr(vault.embedder, "release_if_idle", None)
+        if release is not None and release(IDLE_UNLOAD_SECONDS):
+            log.info("Vault model unloaded after being idle")
+        await asyncio.sleep(tick)
+        waited += tick
 
 
 async def serve(config_path: Path, open_browser: bool) -> None:

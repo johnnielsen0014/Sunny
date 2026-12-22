@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sys
 import time
 
 import pytest
@@ -302,6 +303,10 @@ def test_web_routes(env):
 def test_real_local_model_finds_by_meaning(tmp_path):
     from sunny_agent.vault import DEFAULT_MODEL, FastEmbedder
 
+    if sys.platform.startswith("linux"):
+        import resource
+
+        start_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
     store = Store(tmp_path / "s.db")
     vault = Vault(store, tmp_path / "vault", StopFlag(tmp_path / "STOP"), FastEmbedder(DEFAULT_MODEL, tmp_path / "models"))
     note(vault, "Prefs.md", "# Preferences\n\nJohn wants every shell command on one physical line, ready to paste.")
@@ -316,6 +321,14 @@ def test_real_local_model_finds_by_meaning(tmp_path):
     recalled = vault.recall("What storage did we pick for the habit tracker?")
     assert recalled and "Habit app.md" in recalled and "Bananas" not in recalled
     assert vault.recall("What is the capital of Peru?") is None
+    assert vault.status()["model_in_memory"] is True
+    if sys.platform.startswith("linux"):  # how much memory the model costs, on the CI runner
+        import resource
+
+        peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+        print(f"peak RSS with the model loaded: {peak_mb:.0f} MB")
+        assert peak_mb - start_mb < 450, (start_mb, peak_mb)
+    assert vault.embedder.release_if_idle(0) and vault.status()["model_in_memory"] is False
 
 
 def test_model_still_loading_uses_keywords_and_a_failed_model_is_retried(tmp_path, monkeypatch):
@@ -348,3 +361,64 @@ def test_model_still_loading_uses_keywords_and_a_failed_model_is_retried(tmp_pat
     v2.sync()
     assert v2.status()["semantic"] is True
     assert v2.search("shell command physical line")[1] == "semantic"
+
+
+def test_fast_embedder_is_cpu_only_small_and_unloads_when_idle(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from sunny_agent.vault import FastEmbedder
+
+    made = []
+
+    class FakeTextEmbedding:
+        def __init__(self, name, **kw):
+            made.append((name, kw))
+
+        def embed(self, texts, batch_size):
+            assert batch_size <= 8
+            return [[1.0, 0.0] for _ in texts]
+
+        def query_embed(self, texts):
+            return iter([[1.0, 0.0]])
+
+    monkeypatch.setitem(sys.modules, "fastembed", types.SimpleNamespace(TextEmbedding=FakeTextEmbedding))
+    now = [0.0]
+    emb = FastEmbedder("BAAI/bge-small-en-v1.5", tmp_path / "models", clock=lambda: now[0])
+    assert not emb.ready and not emb.loaded and made == []  # nothing loads until it is needed
+    emb.documents(["a", "b"])
+    name, kw = made[0]
+    assert kw["providers"] == ["CPUExecutionProvider"] and kw["cuda"] is False
+    assert kw["threads"] <= 2 and kw["enable_cpu_mem_arena"] is False
+    assert kw["cache_dir"] == str(tmp_path / "models")
+    now[0] = 599
+    assert emb.release_if_idle(600) is False and emb.loaded
+    now[0] = 1300
+    assert emb.release_if_idle(600) is True and not emb.loaded
+    assert emb.ready  # still counts as available: the next search reloads it from disk
+    emb.query("q")
+    assert len(made) == 2 and emb.loaded
+
+
+def test_indexing_loop_unloads_an_idle_model(tmp_path, monkeypatch):
+    import sunny_agent.__main__ as main
+
+    class Emb(FakeEmbedder):
+        released = 0
+
+        def release_if_idle(self, seconds):
+            self.released += 1
+            return True
+
+    store = Store(tmp_path / "s.db")
+    emb = Emb()
+    vault = Vault(store, tmp_path / "vault", StopFlag(tmp_path / "STOP"), emb)
+    note(vault, "A.md", "alpha note")
+
+    async def go():
+        t = asyncio.create_task(main.keep_vault_indexed(vault, every=0.05, tick=0.01, first=0))
+        await asyncio.sleep(0.2)
+        t.cancel()
+
+    run(go())
+    assert vault.status()["notes"] == 1 and emb.released >= 3

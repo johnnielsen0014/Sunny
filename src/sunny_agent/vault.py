@@ -75,6 +75,7 @@ RECALL_BUDGET = 4_000
 RECALL_MIN_SCORE = 0.55       # cosine similarity for automatic recall (bge-small scores unrelated text ~0.4-0.5)
 SEARCH_MIN_SCORE = 0.35
 SYNC_SECONDS = 300
+IDLE_UNLOAD_SECONDS = 600     # free the model's memory after this long unused
 RETRY_MODEL_SECONDS = 1800    # after the model failed to load (say, no internet yet), try again this often
 
 SPECS: dict[str, ToolSpec] = {
@@ -95,30 +96,66 @@ class Embedder(Protocol):
 
 
 class FastEmbedder:
-    """bge-small via fastembed: ONNX on the CPU, downloaded once into the workspace's models folder."""
+    """bge-small via fastembed: ONNX on the CPU, downloaded once into the workspace's models folder.
 
-    def __init__(self, model: str, cache_dir: Path) -> None:
+    Kept small for Dawn (8 GB of RAM, mostly in use, integrated GPU): the model is the 67 MB quantised build,
+    it runs on the CPU only with two threads and small batches, onnxruntime's memory arena is off so memory
+    goes back after each batch, and the model is unloaded after ten idle minutes (reloading it from disk
+    takes about a second).
+    """
+
+    THREADS = 2
+    BATCH = 4
+
+    def __init__(self, model: str, cache_dir: Path, clock: Callable[[], float] = time.monotonic) -> None:
         self.name = model
         self.cache_dir = cache_dir
+        self.clock = clock
         self._model: Any = None
+        self._loaded_once = False
+        self._last_used = 0.0
         self._lock = threading.Lock()
+
+    def _load(self) -> Any:
+        from fastembed import TextEmbedding  # heavy import, only when first needed
+
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        return TextEmbedding(self.name, cache_dir=str(self.cache_dir), threads=self.THREADS,
+                             providers=["CPUExecutionProvider"], cuda=False, enable_cpu_mem_arena=False)
 
     def _get(self) -> Any:
         with self._lock:
             if self._model is None:
-                from fastembed import TextEmbedding  # heavy import, only when first needed
-
-                self.cache_dir.mkdir(parents=True, exist_ok=True)
-                self._model = TextEmbedding(self.name, cache_dir=str(self.cache_dir))
+                self._model = self._load()
+                self._loaded_once = True
+            self._last_used = self.clock()
             return self._model
 
     @property
     def ready(self) -> bool:
-        """Loaded. Until then searches use keywords, so a reply never waits for the first download."""
+        """Loaded at least once (downloaded). Until then searches use keywords, so a reply never waits for the
+        first download. After an idle unload it reloads from disk on the next search."""
+        return self._loaded_once
+
+    @property
+    def loaded(self) -> bool:
         return self._model is not None
 
+    def release_if_idle(self, seconds: float) -> bool:
+        """Unload the model when nothing used it for ``seconds``; returns True when it was unloaded."""
+        with self._lock:
+            if self._model is None or self.clock() - self._last_used < seconds:
+                return False
+            self._model = None
+        import gc
+
+        gc.collect()
+        return True
+
     def documents(self, texts: Sequence[str]) -> list[Sequence[float]]:
-        return list(self._get().embed(list(texts), batch_size=32))
+        out = list(self._get().embed(list(texts), batch_size=self.BATCH))
+        self._last_used = self.clock()
+        return out
 
     def query(self, text: str) -> Sequence[float]:
         return next(iter(self._get().query_embed([text])))
@@ -380,6 +417,7 @@ class Vault:
         ready = bool(getattr(self.embedder, "ready", True))
         return {"folder": str(self.root), "notes": files, "skipped": skipped, "chunks": chunks,
                 "semantic": usable and ready, "loading": usable and not ready,
+                "model_in_memory": bool(getattr(self.embedder, "loaded", False)),
                 "model": self.embedder.name if self.embedder else None, "error": self.semantic_error,
                 "last_sync": self.last_sync}
 
