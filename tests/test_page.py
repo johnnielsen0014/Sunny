@@ -17,6 +17,7 @@ from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, Tex
 
 from sunny_agent.approvals import ApprovalBroker
 from sunny_agent.chat import BRIEF_REQUEST, ChatService
+from sunny_agent.memory import MemoryStore
 from sunny_agent.coding import WorkerClient
 from sunny_agent.coding_jobs import CodingJobs
 from sunny_agent.dusk_status import DuskMonitor
@@ -86,6 +87,7 @@ class Sunny:
         client.transport = httpx.ASGITransport(app=worker, client=("192.168.30.10", 5000))
         self.jobs = CodingJobs(client, self.store, self.stop, [REPO], interval=0.2)
         self.runner = TaskRunner(self.store, self.broker, self.stop, self.execute)
+        self.memory = MemoryStore(self.store)
         self.chat = ChatService(self.store, self.stop, SessionSettings(model="m", workspace=str(tmp_path)),
                                 client_factory=Talker)
 
@@ -112,7 +114,7 @@ class Sunny:
 
     def app(self):
         return create_app(self.store, self.broker, self.stop, self.runner, token="page-token", poll_seconds=0.05,
-                          dusk=DuskMonitor(self.online), jobs=self.jobs, chat=self.chat, screenshots=ScreenshotView(self.shots))
+                          dusk=DuskMonitor(self.online), jobs=self.jobs, chat=self.chat, memory=self.memory, screenshots=ScreenshotView(self.shots))
 
 
 @contextlib.contextmanager
@@ -276,3 +278,39 @@ def test_chatting_runs_nothing_until_the_owner_starts_the_brief(opened):
     page.click("#mode-chat")
     page.wait_for_selector(".started")
     assert page.locator(".brief textarea").count() == 0  # a used brief cannot start a second task
+
+
+def test_memory_from_the_page_and_from_a_chat(opened):
+    import re
+
+    from playwright.sync_api import expect
+
+    sunny, page = opened
+    page.click("#memorybtn")
+    page.wait_for_selector("#memoryview textarea")
+    page.fill("#memoryview textarea", "I'm in Sydney. Short answers please.")
+    page.click("#memoryview >> text=Add note")
+    page.wait_for_selector(".note >> text=I'm in Sydney. Short answers please.")
+    assert page.text_content("#memorycount") == "1 note kept"
+
+    page.click(".note >> text=Edit")
+    page.fill(".note textarea", "I'm in Sydney.")
+    page.click(".note >> text=Save")
+    page.wait_for_selector(".note .text >> text=I'm in Sydney.")
+    assert sunny.memory.list()[0]["text"] == "I'm in Sydney."
+
+    page.click("#mode-chat")
+    start(page, "Ideas for a small app?")
+    page.wait_for_selector(".msg.assistant")
+    page.click(".msg.assistant .remember")
+    expect(page.locator("#memoryview textarea")).to_have_value(re.compile("habit"))
+    page.fill("#memoryview textarea", "Idea: habit tracker that nudges at dusk")
+    page.click("#memoryview >> text=Remember this")
+    page.wait_for_selector(".note >> text=Idea: habit tracker that nudges at dusk")
+    assert sunny.memory.list()[0]["source"] == "chat"
+    assert page.text_content("#memorycount") == "2 notes kept"
+
+    page.click(".note >> nth=1 >> text=Delete")
+    page.click(".note >> nth=1 >> text=Delete")
+    expect(page.locator(".note")).to_have_count(1)
+    assert len(sunny.memory.list()) == 1

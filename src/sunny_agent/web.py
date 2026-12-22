@@ -25,6 +25,7 @@ from starlette.routing import Route
 
 from .approvals import ApprovalBroker
 from .chat import ChatService
+from .memory import MemoryStore
 from .coding_jobs import NOT_SENT, CodingJobs, public
 from .dusk_status import DuskMonitor
 from .policy import Origin
@@ -73,6 +74,7 @@ def create_app(
     dusk: DuskMonitor | None = None,
     jobs: CodingJobs | None = None,
     chat: ChatService | None = None,
+    memory: MemoryStore | None = None,
     screenshots: ScreenshotView | None = None,
 ) -> Starlette:
     token = token or secrets.token_urlsafe(32)
@@ -211,6 +213,46 @@ def create_app(
         chat.task_started(chat_id, task_id)
         return JSONResponse({"id": task_id}, status_code=201)
 
+    # -- memory: notes the owner keeps ------------------------------------------------------
+
+    def _no_memory() -> Response:
+        return JSONResponse({"error": "Memory is not available"}, status_code=404)
+
+    async def memory_list(request: Request) -> Response:
+        return JSONResponse({"notes": memory.list() if memory else []})
+
+    async def memory_add(request: Request) -> Response:
+        if memory is None:
+            return _no_memory()
+        body = await _json(request)
+        source = "chat" if body.get("chat_id") else "owner"
+        try:
+            note_id = memory.add(str(body.get("text", "")), source, str(body["chat_id"]) if source == "chat" else None)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        store.log(None, "memory", data={"note": note_id})
+        return JSONResponse({"id": note_id}, status_code=201)
+
+    async def memory_edit(request: Request) -> Response:
+        if memory is None:
+            return _no_memory()
+        body = await _json(request)
+        try:
+            ok = memory.update(request.path_params["note_id"], str(body.get("text", "")))
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if not ok:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        store.log(None, "memory", data={"note": request.path_params["note_id"]})
+        return JSONResponse({"ok": True})
+
+    async def memory_delete(request: Request) -> Response:
+        if memory is None:
+            return _no_memory()
+        deleted = memory.delete(request.path_params["note_id"])
+        store.log(None, "memory", data={"note": request.path_params["note_id"]})
+        return JSONResponse({"deleted": deleted})
+
     async def chat_stop(request: Request) -> Response:
         if chat is None:
             return _no_chat()
@@ -316,6 +358,10 @@ def create_app(
         Route("/api/views/dawn", dawn_view, methods=["GET"]),
         Route("/api/views/dawn/{name}", dawn_image, methods=["GET"]),
         Route("/api/dusk", dusk_status, methods=["GET"]),
+        Route("/api/memory", memory_list, methods=["GET"]),
+        Route("/api/memory", memory_add, methods=["POST"]),
+        Route("/api/memory/{note_id}", memory_edit, methods=["PUT"]),
+        Route("/api/memory/{note_id}", memory_delete, methods=["DELETE"]),
         Route("/api/chats", chats, methods=["GET"]),
         Route("/api/chats", chat_send, methods=["POST"]),
         Route("/api/chats/{chat_id}", chat_detail, methods=["GET"]),
