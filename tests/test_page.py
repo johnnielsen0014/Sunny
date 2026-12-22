@@ -261,7 +261,7 @@ def test_chatting_runs_nothing_until_the_owner_starts_the_brief(opened):
     assert page.is_visible("#stage")  # the chat sits under Dawn and Dusk, not over them
     assert sunny.store.list_tasks() == []
 
-    page.click("text=Make this a task")
+    page.click(".msgs .next >> text=Make this a task")
     brief = page.wait_for_selector(".brief textarea")
     assert brief.input_value().startswith("Build a habit tracker page")
     assert sunny.store.list_tasks() == []
@@ -314,3 +314,18 @@ def test_memory_from_the_page_and_from_a_chat(opened):
     page.click(".note >> nth=1 >> text=Delete")
     expect(page.locator(".note")).to_have_count(1)
     assert len(sunny.memory.list()) == 1
+
+
+def test_make_this_a_task_stays_in_view_in_a_long_chat(opened):
+    from playwright.sync_api import expect
+
+    sunny, page = opened
+    cid = sunny.chat.db.create("A long talk")
+    for i in range(30):
+        sunny.chat.db.add(cid, "user" if i % 2 == 0 else "assistant", f"Message {i}\n" + "More detail. " * 60)
+    sunny.chat.db.update(cid, session_id="s1")
+    page.reload()
+    page.click("#chats >> text=A long talk")
+    page.wait_for_selector("text=Message 29")
+    expect(page.locator("#chatview > .head >> text=Make this a task")).to_be_in_viewport()
+    expect(page.locator(".msgs .next >> text=Make this a task")).to_be_in_viewport()
