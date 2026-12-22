@@ -6,8 +6,8 @@ This is the agreed scope for the first build. "Confirmed" means the owner approv
 
 | Machine | Role | Facts |
 | --- | --- | --- |
-| Surface Book 2 | Sunny agent | i7-8650U, 8 GB RAM, Windows 11 Pro, single `C:` drive, Ethernet only (USB adapter), lid usually closed |
-| ThinkPad T14 | Coding worker | 16 GB RAM, Ubuntu 24.04, wired |
+| Surface Book 2 | Sunny agent | i7-8650U, 8 GB RAM, Windows 11 Pro, single `C:` drive, Wi-Fi on its own SSID tied to VLAN 30 (no Ethernet adapter yet), lid usually closed |
+| ThinkPad T14 ("Dusk") | Coding worker | 16 GB RAM, Ubuntu 24.04, Wi-Fi on its own SSID tied to VLAN 40 |
 | Legion ("Womp") | Production, not part of Sunny | `192.168.1.222`, runs production Mira, admin device for Sunny |
 
 No local LLM or GPU inference on either Sunny machine.

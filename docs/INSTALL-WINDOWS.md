@@ -2,7 +2,7 @@
 
 These steps prepare the Surface Book 2 for Sunny. Every command is one line. Run them in **Windows PowerShell as Administrator** on your own admin account unless a step says "as sunny-op". Paste each command's output back into the thread if anything fails.
 
-Before you start: the Surface is cabled to Flex Mini port 3 and has fixed IP `192.168.30.10` (see `NETWORK.md`), and the network tests in Part F pass.
+Before you start: the Surface is on its own Wi-Fi network (the SSID tied to VLAN 30) with fixed IP `192.168.30.10` (see `NETWORK.md`), and the network tests in Part F pass.
 
 ## 1. Create the `sunny-op` account
 
@@ -56,12 +56,24 @@ schtasks /Create /F /TN "Sunny\Return to console" /RU SYSTEM /RL HIGHEST /SC ONE
 
 Test: from the Legion, connect as `sunny-op`, then close the Remote Desktop window. Open the Surface lid: the `sunny-op` desktop should be showing, not the lock screen.
 
-## 4. Ethernet only, no sleep with the lid closed
+## 4. Only the Sunny Wi-Fi, no sleep with the lid closed
 
-Turn off Wi-Fi and delete saved Wi-Fi networks:
+Delete every saved Wi-Fi network except the Surface's own. Replace `SUNNY-SSID` with your SSID's exact name (keep the quotes):
 
 ```powershell
-Get-NetAdapter -Physical | Where-Object { $_.PhysicalMediaType -match '802.11' } | Disable-NetAdapter -Confirm:$false; netsh wlan delete profile name=* i=*
+$keep = 'SUNNY-SSID'; (netsh wlan show profiles) -match ' : ' | ForEach-Object { ($_ -split ' : ', 2)[1].Trim() } | Where-Object { $_ -and $_ -ne $keep } | ForEach-Object { netsh wlan delete profile name="$_" }; netsh wlan set profileparameter name="$keep" connectionmode=auto
+```
+
+Check (expected: only your SSID is listed):
+
+```powershell
+netsh wlan show profiles
+```
+
+Stop Windows from powering the Wi-Fi down, so the connection survives with the lid closed:
+
+```powershell
+Get-NetAdapter -Physical | Where-Object { $_.PhysicalMediaType -match '802.11' } | ForEach-Object { Disable-NetAdapterPowerManagement -Name $_.Name -NoRestart }; powercfg /setacvalueindex SCHEME_CURRENT 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 0; powercfg /setactive SCHEME_CURRENT
 ```
 
 Keep running with the lid closed on mains power, and never sleep or turn off the display while plugged in:
@@ -111,7 +123,7 @@ foreach ($d in 'input','output','working','tasks','logs','screenshots','builds')
 Run this as Administrator and paste the output into the thread:
 
 ```powershell
-"RDP deny=" + (Get-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server').fDenyTSConnections; (Get-NetFirewallRule -DisplayGroup 'Remote Desktop' | Where-Object Enabled -eq True | Get-NetFirewallAddressFilter).RemoteAddress; schtasks /Query /TN "Sunny\Return to console"; Get-NetAdapter | Select-Object Name,Status,LinkSpeed; Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -like '192.168.30.*' | Select-Object IPAddress; (Get-Acl C:\AI-Workspace).Access | Select-Object IdentityReference,FileSystemRights
+"RDP deny=" + (Get-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server').fDenyTSConnections; (Get-NetFirewallRule -DisplayGroup 'Remote Desktop' | Where-Object Enabled -eq True | Get-NetFirewallAddressFilter).RemoteAddress; schtasks /Query /TN "Sunny\Return to console"; Get-NetAdapter | Select-Object Name,Status,LinkSpeed; netsh wlan show interfaces | Select-String 'SSID|Signal|Radio'; Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -like '192.168.30.*' | Select-Object IPAddress; (Get-Acl C:\AI-Workspace).Access | Select-Object IdentityReference,FileSystemRights
 ```
 
 ## 8. Try Sunny (as sunny-op)
@@ -157,7 +169,7 @@ Test the stop: start a task, press Ctrl+Alt+Shift+Esc, and check that the page s
 
 Do this after the T14 is set up (`INSTALL-LINUX.md`).
 
-Open Notepad, paste the worker certificate (shown by `INSTALL-LINUX.md` step 4) and save it as `C:\ProgramData\Sunny\worker.crt`. Then store the worker token in Windows Credential Manager. Paste the token when asked; it is not shown or saved in history:
+Open Notepad, paste the worker certificate (shown by `INSTALL-LINUX.md` step 5) and save it as `C:\ProgramData\Sunny\worker.crt`. Then store the worker token in Windows Credential Manager. Paste the token when asked; it is not shown or saved in history:
 
 ```powershell
 cd $HOME\sunny; .\.venv\Scripts\python -c "import getpass, keyring; keyring.set_password('sunny', 'worker-token', getpass.getpass('Worker token: '))"
