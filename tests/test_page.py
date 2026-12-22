@@ -12,14 +12,17 @@ import httpx
 import pytest
 import uvicorn
 
+from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock
+
 from sunny_agent.approvals import ApprovalBroker
+from sunny_agent.chat import ChatService
 from sunny_agent.coding import WorkerClient
 from sunny_agent.coding_jobs import CodingJobs
 from sunny_agent.dusk_status import DuskMonitor
 from sunny_agent.permissions import PermissionBridge
 from sunny_agent.policy import PolicyConfig, PolicyGate
 from sunny_agent.runner import TaskRunner
-from sunny_agent.session import TaskOutcome
+from sunny_agent.session import SessionSettings, TaskOutcome
 from sunny_agent.stopflag import StopFlag
 from sunny_agent.store import Store
 from sunny_agent.tools.registry import SPECS
@@ -36,6 +39,29 @@ pytestmark = pytest.mark.skipif(not CHROMIUM, reason="needs Playwright and a Chr
 REPO = "johnnielsen0014/sunny"
 WORKSPACE = r"C:\AI-Workspace"
 OLD_FILES = [rf"{WORKSPACE}\screens\2026-12-{10 + i // 5:02}-{i:02}.png" for i in range(23)]
+
+
+class Talker:
+    """Stands in for Claude in chat mode: answers each message after a short pause."""
+
+    def __init__(self, options):
+        self.options = options
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def query(self, prompt):
+        self.prompt = prompt
+
+    async def receive_response(self):
+        yield SystemMessage("init", {"session_id": "chat-1", "apiKeySource": "none"})
+        await asyncio.sleep(0.3)
+        text = "A <b>habit</b> tracker that nudges you at dusk.\n\nWant to sketch the screens?"
+        yield AssistantMessage([TextBlock(text)], "claude-sonnet-5-5")
+        yield ResultMessage("success", 10, 5, False, 1, "chat-1", result="ok")
 
 
 class Sunny:
@@ -56,6 +82,8 @@ class Sunny:
         client.transport = httpx.ASGITransport(app=worker, client=("192.168.30.10", 5000))
         self.jobs = CodingJobs(client, self.store, self.stop, [REPO], interval=0.2)
         self.runner = TaskRunner(self.store, self.broker, self.stop, self.execute)
+        self.chat = ChatService(self.store, self.stop, SessionSettings(model="m", workspace=str(tmp_path)),
+                                client_factory=Talker)
 
     async def tool(self, task_id, origin, name, args):
         self.store.log(task_id, "tool_use", tool="mcp__sunny__" + name, data={"input": args})
@@ -80,7 +108,7 @@ class Sunny:
 
     def app(self):
         return create_app(self.store, self.broker, self.stop, self.runner, token="page-token", poll_seconds=0.05,
-                          dusk=DuskMonitor(self.online), jobs=self.jobs, screenshots=ScreenshotView(self.shots))
+                          dusk=DuskMonitor(self.online), jobs=self.jobs, chat=self.chat, screenshots=ScreenshotView(self.shots))
 
 
 @contextlib.contextmanager
@@ -212,3 +240,20 @@ def test_no_sideways_scrolling(opened, width):
     page.wait_for_selector(".approval")
     page.click("#tabs >> text=All")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_chatting_runs_nothing(opened):
+    sunny, page = opened
+    page.click("#mode-chat")
+    assert page.text_content("#send") == "Send"
+    start(page, "Ideas for a small app?")
+    page.wait_for_selector(".msg.assistant")
+    reply = page.text_content(".msg.assistant")
+    assert "A <b>habit</b> tracker" in reply  # shown as text, never as HTML
+    assert page.locator(".msg.assistant b").count() == 0
+    assert page.text_content("#chats").startswith("Ideas for a small app?")
+    assert sunny.store.list_tasks() == []
+    page.click("text=Start a task from this")
+    assert page.text_content("#send") == "Start task"
+    assert "habit" in page.input_value("#prompt")
+    assert sunny.store.list_tasks() == []

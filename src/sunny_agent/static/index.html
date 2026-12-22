@@ -118,6 +118,21 @@
   #prompt { flex:1; border:0; outline:0; background:none; resize:none; min-height:44px; max-height:180px; padding:9px 14px; font-size:17px; }
   #prompt::placeholder { color:var(--muted); }
   #send { border:0; background:var(--cyan); color:#06282c; }
+  .mode { display:flex; flex:none; padding:3px; gap:3px; border:1px solid var(--edge); border-radius:10px; align-self:center; }
+  .mode button { min-height:38px; padding:0 14px; border:0; border-radius:7px; background:none; color:var(--muted); }
+  .mode button[aria-pressed="true"] { background:var(--sel); color:#fff; }
+  form.chatting #send { background:var(--sun); color:var(--sun-ink); }
+  nav .list { overflow:auto; }
+  nav .sub { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:14px 14px 6px; border-top:1px solid var(--line); margin-top:8px; }
+  nav .sub h2 { padding:0; }
+  nav .sub button { min-height:34px; padding:0 12px; font-size:14px; }
+  #chatview { display:flex; flex-direction:column; gap:12px; }
+  .msgs { display:flex; flex-direction:column; gap:12px; }
+  .msg { max-width:min(720px, 92%); padding:12px 16px; border-radius:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .msg.user { align-self:flex-end; background:var(--sel); }
+  .msg.assistant { align-self:flex-start; background:var(--raised); border:1px solid var(--line); }
+  .msg .who { display:block; margin-bottom:4px; font-size:13px; color:var(--muted); }
+  .thinking { align-self:flex-start; color:var(--muted); }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 
   @media (max-width:1100px) { main { grid-template-columns:220px minmax(0,1fr) 300px; } }
@@ -137,6 +152,9 @@
     .machine { order:3; flex:1 1 45%; min-height:44px; padding:0 10px; font-size:14px; white-space:nowrap; }
     .machine .txt { overflow:hidden; text-overflow:ellipsis; }
     .tab { padding:0 9px; }
+    form#compose { flex-wrap:wrap; }
+    .mode { flex:1 0 100%; }
+    .mode button { flex:1; }
   }
 </style>
 </head>
@@ -152,7 +170,9 @@
 <main>
   <nav class="panel" aria-label="Tasks">
     <h2>Tasks</h2>
-    <div id="tasks"></div>
+    <div id="tasks" class="list"></div>
+    <div class="sub"><h2>Chats</h2><button id="newchat" type="button" title="Start a new chat. Nothing runs in a chat.">New chat</button></div>
+    <div id="chats" class="list"></div>
   </nav>
   <section id="viewer" class="panel" aria-label="Viewer">
     <div class="tabs">
@@ -174,6 +194,7 @@
     <div id="lower">
       <div id="detail"><p class="muted">Pick a task to see its steps.</p></div>
       <div id="joblist" hidden></div>
+      <div id="chatview" hidden></div>
     </div>
   </section>
   <aside>
@@ -182,6 +203,10 @@
   </aside>
 </main>
 <form id="compose" class="panel">
+  <div class="mode" role="group" aria-label="Send as">
+    <button id="mode-task" type="button" aria-pressed="true" title="Sunny does it, using Dawn's tools or Dusk">Task</button>
+    <button id="mode-chat" type="button" aria-pressed="false" title="Talk an idea through. Nothing runs.">Chat</button>
+  </div>
   <label class="sr" for="prompt">What should Sunny do?</label>
   <textarea id="prompt" rows="1" placeholder="What should Sunny do?" title="Enter starts the task. Shift+Enter adds a line."></textarea>
   <button id="send" type="submit">Start task</button>
@@ -248,6 +273,9 @@ function showLower(which) {
   lower = which;
   $("detail").hidden = which !== "task";
   $("joblist").hidden = which !== "jobs";
+  $("chatview").hidden = which !== "chat";
+  $("stage").hidden = which === "chat";  // a chat has nothing to show on Dawn or Dusk
+  $("tabs").parentElement.hidden = which === "chat";
 }
 for (const [id, label] of [["all", "All"], ...VIEWS]) {
   const b = button(label, "tab", () => show(id));
@@ -298,6 +326,7 @@ function taskState(t) {
 
 function pick(id) {
   selected = id;
+  setMode("task");
   showLower("task");
   refreshTasks().catch(() => {});
   refreshDetail(true).catch(e => showError(e.message));
@@ -520,8 +549,14 @@ $("compose").addEventListener("submit", async e => {
   if (!text || sending) return;
   sending = true; $("send").disabled = true;
   try {
-    const { id } = await api("/api/tasks", "POST", { prompt: text });
-    prompt.value = ""; fit(); pick(id);
+    if (mode === "chat") {
+      const path = chatId ? "/api/chats/" + enc(chatId) + "/messages" : "/api/chats";
+      const { id } = await api(path, "POST", { text });
+      prompt.value = ""; fit(); openChat(id);
+    } else {
+      const { id } = await api("/api/tasks", "POST", { prompt: text });
+      prompt.value = ""; fit(); pick(id);
+    }
   } catch (err) { showError(err.message); }
   finally { sending = false; $("send").disabled = false; }
 });
@@ -537,9 +572,113 @@ es.onmessage = () => {
   if (pendingRefresh) return;
   pendingRefresh = setTimeout(() => {
     pendingRefresh = null;
-    for (const f of [refreshTasks, refreshDetail, refreshJobs, refreshShot]) f().catch(() => {});
+    for (const f of [refreshTasks, refreshDetail, refreshJobs, refreshShot, refreshChats, refreshChat]) f().catch(() => {});
   }, 300);
 };
+
+// -- chat: talk ideas through without starting a task ---------------------------------------
+let mode = "task";
+let chatId = null;
+function setMode(m) {
+  mode = m;
+  $("mode-task").setAttribute("aria-pressed", String(m === "task"));
+  $("mode-chat").setAttribute("aria-pressed", String(m === "chat"));
+  $("compose").classList.toggle("chatting", m === "chat");
+  const ph = m === "chat" ? "Talk an idea through with Sunny. Nothing runs in a chat." : "What should Sunny do?";
+  prompt.placeholder = ph;
+  $("compose").querySelector("label").textContent = ph;
+  $("send").textContent = m === "chat" ? "Send" : "Start task";
+  prompt.title = m === "chat" ? "Enter sends. Shift+Enter adds a line." : "Enter starts the task. Shift+Enter adds a line.";
+}
+$("mode-task").addEventListener("click", () => { setMode("task"); showLower("task"); refreshDetail(true).catch(() => {}); });
+$("mode-chat").addEventListener("click", () => { setMode("chat"); if (chatId) openChat(chatId); else newChat(); });
+$("newchat").addEventListener("click", newChat);
+
+function newChat() {
+  chatId = null;
+  setMode("chat");
+  showLower("chat");
+  const box = $("chatview");
+  box.replaceChildren(el("h2", "", "New chat"),
+    el("p", "muted", "Bounce ideas around for new apps or improvements. Sunny only talks here: it uses no tools and changes nothing. When an idea is ready, start a task from it."));
+  refreshChats().catch(() => {});
+  prompt.focus();
+}
+
+function openChat(id) {
+  chatId = id;
+  setMode("chat");
+  showLower("chat");
+  refreshChats().catch(() => {});
+  refreshChat(true).catch(e => showError(e.message));
+}
+
+async function refreshChats() {
+  const { chats } = await api("/api/chats");
+  const box = $("chats");
+  box.replaceChildren();
+  if (!chats.length) box.appendChild(el("p", "muted", "No chats yet.")).style.padding = "0 14px";
+  for (const c of chats) {
+    const b = button("", "task", () => openChat(c.id));
+    b.dataset.id = c.id;
+    b.dataset.tone = c.state === "thinking" ? "blue" : (c.state === "error" || c.state === "usage_limit" ? "amber" : "grey");
+    b.setAttribute("aria-current", String(lower === "chat" && c.id === chatId));
+    const text = el("span");
+    text.append(el("b", "", c.title), el("span", "muted", c.state === "thinking" ? "Sunny is replying" : when(c.updated_at)));
+    b.append(el("span", "dot"), text);
+    box.appendChild(b);
+  }
+}
+
+async function refreshChat(jump) {
+  if (lower !== "chat" || !chatId) return;
+  const id = chatId;
+  const { chat, messages } = await api("/api/chats/" + enc(id));
+  if (id !== chatId) return;
+  const scroller = $("lower");
+  const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  const box = $("chatview");
+  box.replaceChildren();
+  const head = el("div", "head");
+  const name = el("div");
+  name.append(el("h2", "", chat.title), el("span", "muted", "Chat · nothing runs here"));
+  const row = el("div", "row");
+  const lastReply = [...messages].reverse().find(m => m.role === "assistant");
+  row.appendChild(button("Start a task from this", "", () => {
+    setMode("task");
+    prompt.value = lastReply ? lastReply.text : (messages.length ? messages[messages.length - 1].text : "");
+    fit(); prompt.focus();
+  }));
+  if (chat.state === "thinking") row.appendChild(button("Stop reply", "danger", () => post("/api/chats/" + enc(id) + "/stop")));
+  row.appendChild(button("Delete chat", "danger", async () => {
+    if (!confirmDelete(id)) return;
+    await api("/api/chats/" + enc(id), "DELETE").catch(e => showError(e.message));
+    newChat();
+  }));
+  head.append(name, row);
+  box.appendChild(head);
+  const list = el("div", "msgs");
+  for (const m of messages) {
+    const d = el("div", "msg " + m.role);
+    d.append(el("span", "who", (m.role === "user" ? "You" : "Sunny") + " · " + when(m.at)), document.createTextNode(m.text));
+    list.appendChild(d);
+  }
+  if (chat.state === "thinking") list.appendChild(el("p", "thinking", "Sunny is thinking…"));
+  if (chat.detail && chat.state !== "thinking") list.appendChild(el("p", chat.state === "idle" ? "muted" : "danger", chat.detail));
+  box.appendChild(list);
+  if (jump || atEnd) scroller.scrollTop = scroller.scrollHeight;
+}
+
+// Deleting asks twice on the button itself (no browser dialogs): first press arms it for 4 seconds.
+const armed = {};
+function confirmDelete(id) {
+  if (armed[id] && Date.now() - armed[id] < 4000) { delete armed[id]; return true; }
+  armed[id] = Date.now();
+  showError("Press Delete chat again to delete it.");
+  return false;
+}
+
+refreshChats().catch(() => {});
 
 // -- Dusk -----------------------------------------------------------------------------------
 // The page only asks Sunny; Sunny checks Dusk with its own token.

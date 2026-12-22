@@ -16,6 +16,7 @@ from sunny_common.claude_auth import scrub_environment
 
 from .approvals import ApprovalBroker
 from .coding import SPECS as CODING_SPECS
+from .chat import ChatService
 from .coding import worker_from_config
 from .coding_jobs import CodingJobs, build_coding_tools
 from .config import load
@@ -116,9 +117,16 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         return await run_task(prompt, task_id, store, options, settings)
 
     runner = TaskRunner(store, broker, stop, execute)
-    if jobs is not None:
-        runner.on_cancel = lambda task_id: jobs.cancel_all() if task_id is None else jobs.cancel_for_task(task_id)
-    app = create_app(store, broker, stop, runner, dusk=dusk, jobs=jobs, screenshots=ScreenshotView(screenshot_dir))
+    chat = ChatService(store, stop, settings, repos=jobs.repos if jobs else None)
+
+    def on_cancel(task_id: str | None):
+        if task_id is None:  # emergency stop: stop chat replies and cancel Dusk jobs
+            chat.cancel_all()
+            return jobs.cancel_all() if jobs else None
+        return jobs.cancel_for_task(task_id) if jobs else None
+
+    runner.on_cancel = on_cancel
+    app = create_app(store, broker, stop, runner, dusk=dusk, jobs=jobs, chat=chat, screenshots=ScreenshotView(screenshot_dir))
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.ui_bind, port=cfg.ui_port, log_level="warning"))
     servers = [server]
     mira = cfg.raw.get("mira_listener", {})
