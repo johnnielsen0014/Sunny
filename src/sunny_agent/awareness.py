@@ -34,6 +34,8 @@ RISK_TEXT = {
     Risk.DESTRUCTIVE: "Irreversible (always approval)",
 }
 TITLE_CHARS = 100
+SUMMARIES = 5        # recent chats whose summary every chat and task sees
+SUMMARY_CHARS = 900
 CHAT_READ_CHARS = 30_000
 
 
@@ -178,9 +180,13 @@ class Awareness:
         chats = [c for c in self.chats.list(limit=8) if c["id"] != exclude][:6]
         if not chats:
             return ["Recent chats: none"]
-        return ["Recent chats (newest first; a task can read one with chat_read):"] + [
-            f"- {_clip(c['title'])} (chat id {c['id']}, {_when(c['updated_at'])})" for c in chats
-        ]
+        summaries = {c["id"]: c["summary"] for c in self.chats.summaries(limit=SUMMARIES, exclude=exclude)}
+        out = ["Recent chats (newest first; summaries written by Sunny; a task can read a chat in full with chat_read):"]
+        for c in chats:
+            out.append(f"- {_clip(c['title'])} (chat id {c['id']}, {_when(c['updated_at'])})")
+            if summaries.get(c["id"]):
+                out.append(f"  Summary: {_clip(summaries[c['id']], SUMMARY_CHARS)}")
+        return out
 
 
 def build_chat_tools(chats: ChatStore) -> list[SdkMcpTool]:

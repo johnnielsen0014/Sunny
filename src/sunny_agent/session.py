@@ -80,6 +80,7 @@ class SessionSettings:
     approval_timeout_seconds: float = 15 * 60
     max_turns: int | None = None
     auth_mode: str = "subscription"
+    summary_model: str | None = None  # chat summaries (config: [claude] summary_model)
     coding_repos: list[str] | None = None  # None: Dusk is not configured, so the prompt does not mention it
 
 

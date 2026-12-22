@@ -73,7 +73,7 @@ def parts(tmp_path, monkeypatch):
 
 def service(parts, client):
     store, stop, settings = parts
-    return ChatService(store, stop, settings, repos=["johnnielsen0014/Sunny"], client_factory=client)
+    return ChatService(store, stop, settings, repos=["johnnielsen0014/Sunny"], client_factory=client, auto_summary=False)
 
 
 def run(coro):
@@ -357,7 +357,7 @@ def test_each_reply_gets_a_fresh_status_snapshot(parts):
         return f"<sunny_status>snapshot {len(calls)}</sunny_status>"
 
     async def go():
-        chat = ChatService(store, stop, settings, client_factory=client, status=status)
+        chat = ChatService(store, stop, settings, client_factory=client, status=status, auto_summary=False)
         cid = chat.send(None, "one")
         await chat.wait_idle()
         chat.send(cid, "two")

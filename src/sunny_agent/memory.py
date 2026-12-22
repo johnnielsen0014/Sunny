@@ -1,8 +1,8 @@
 """Sunny's memory: short notes the owner wants kept across chats and tasks.
 
 Notes live in Sunny's SQLite database on Dawn (table `memories`). The owner adds, edits and deletes them in
-the page. A task can search them, and can save one only with the owner's approval (the approval card shows
-the exact text), so nothing read from a web page or file can quietly plant a note that steers later work.
+the page. A task can search them and save one without asking (John's choice, PR 27); every saved note is
+listed in the Memory panel. Facts a chat summary offers are only suggestions until the owner keeps them.
 Chat mode has no tools; the page offers "Remember" on chat messages instead.
 
 Every chat reply and task sees the notes in its status snapshot (awareness.py), newest first, up to a budget.
@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS memories (
 
 MAX_NOTE_CHARS = 2_000
 MAX_NOTES = 500
+MAX_SUGGESTED = 20
 PROMPT_BUDGET_CHARS = 8_000
 
 SPECS: dict[str, ToolSpec] = {
@@ -48,7 +49,8 @@ SPECS: dict[str, ToolSpec] = {
     ]
 }
 
-SOURCES = {"owner": "you", "task": "a task", "chat": "a chat, saved by you"}
+SOURCES = {"owner": "you", "task": "a task", "chat": "a chat, saved by you",
+           "summary": "a chat summary, kept by you"}
 
 # Things that look like credentials. Deliberately broad: a refused note can be reworded, a stored secret can't
 # be unseen by every later prompt.
@@ -95,6 +97,9 @@ class MemoryStore:
         self.path = store.path
         with self._connect() as db:
             db.executescript(SCHEMA)
+            if "status" not in {r[1] for r in db.execute("PRAGMA table_info(memories)")}:
+                # 'kept' notes reach prompts; 'suggested' ones (offered from chats) wait for the owner's Keep.
+                db.execute("ALTER TABLE memories ADD COLUMN status TEXT NOT NULL DEFAULT 'kept'")
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -106,18 +111,32 @@ class MemoryStore:
         finally:
             db.close()
 
-    def add(self, text: str, source: str = "owner", source_id: str | None = None) -> str:
+    def add(self, text: str, source: str = "owner", source_id: str | None = None, status: str = "kept") -> str:
         text = clean(text)
-        if source not in SOURCES:
-            raise ValueError("unknown source")
+        if source not in SOURCES or status not in ("kept", "suggested"):
+            raise ValueError("unknown source or status")
         with self._connect() as db:
             if db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] >= MAX_NOTES:
                 raise ValueError(f"Memory is full ({MAX_NOTES} notes); delete some first")
+            if status == "suggested":
+                if db.execute("SELECT COUNT(*) FROM memories WHERE status = 'suggested'").fetchone()[0] >= MAX_SUGGESTED:
+                    raise ValueError("Too many suggestions waiting")
+                if db.execute("SELECT 1 FROM memories WHERE lower(trim(text)) = lower(?)", (text,)).fetchone():
+                    raise ValueError("Already in memory")
             note_id = uuid.uuid4().hex[:12]
             now = _now()
-            db.execute("INSERT INTO memories (id, created_at, updated_at, text, source, source_id) VALUES (?,?,?,?,?,?)",
-                       (note_id, now, now, text, source, source_id))
+            db.execute("INSERT INTO memories (id, created_at, updated_at, text, source, source_id, status) "
+                       "VALUES (?,?,?,?,?,?,?)", (note_id, now, now, text, source, source_id, status))
         return note_id
+
+    def suggest(self, chat_id: str, text: str) -> str:
+        """A fact offered from a chat summary. It reaches no prompt until the owner keeps it."""
+        return self.add(text, "summary", chat_id, status="suggested")
+
+    def keep(self, note_id: str) -> bool:
+        with self._connect() as db:
+            return db.execute("UPDATE memories SET status = 'kept', updated_at = ? WHERE id = ? AND status = 'suggested'",
+                              (_now(), note_id)).rowcount > 0
 
     def update(self, note_id: str, text: str) -> bool:
         text = clean(text)
@@ -134,9 +153,11 @@ class MemoryStore:
             row = db.execute("SELECT * FROM memories WHERE id = ?", (note_id,)).fetchone()
         return dict(row) if row else None
 
-    def list(self, limit: int = MAX_NOTES) -> list[dict[str, Any]]:
+    def list(self, limit: int = MAX_NOTES, status: str | None = "kept") -> list[dict[str, Any]]:
+        """Kept notes by default; status=None lists suggestions too (for the page)."""
         with self._connect() as db:
-            rows = db.execute("SELECT * FROM memories ORDER BY updated_at DESC, rowid DESC LIMIT ?", (limit,)).fetchall()
+            rows = db.execute("SELECT * FROM memories WHERE (? IS NULL OR status = ?) "
+                              "ORDER BY updated_at DESC, rowid DESC LIMIT ?", (status, status, limit)).fetchall()
         return [dict(r) for r in rows]
 
     def search(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
@@ -146,7 +167,7 @@ class MemoryStore:
             return self.list(limit)
         where = " AND ".join("lower(text) LIKE ?" for _ in words)
         with self._connect() as db:
-            rows = db.execute(f"SELECT * FROM memories WHERE {where} ORDER BY updated_at DESC LIMIT ?",
+            rows = db.execute(f"SELECT * FROM memories WHERE status = 'kept' AND {where} ORDER BY updated_at DESC LIMIT ?",
                               [f"%{w}%" for w in words] + [limit]).fetchall()
         return [dict(r) for r in rows]
 

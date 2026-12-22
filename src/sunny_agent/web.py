@@ -219,7 +219,7 @@ def create_app(
         return JSONResponse({"error": "Memory is not available"}, status_code=404)
 
     async def memory_list(request: Request) -> Response:
-        return JSONResponse({"notes": memory.list() if memory else []})
+        return JSONResponse({"notes": memory.list(status=None) if memory else []})
 
     async def memory_add(request: Request) -> Response:
         if memory is None:
@@ -242,6 +242,14 @@ def create_app(
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         if not ok:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        store.log(None, "memory", data={"note": request.path_params["note_id"]})
+        return JSONResponse({"ok": True})
+
+    async def memory_keep(request: Request) -> Response:
+        if memory is None:
+            return _no_memory()
+        if not memory.keep(request.path_params["note_id"]):
             return JSONResponse({"error": "not found"}, status_code=404)
         store.log(None, "memory", data={"note": request.path_params["note_id"]})
         return JSONResponse({"ok": True})
@@ -362,6 +370,7 @@ def create_app(
         Route("/api/memory", memory_add, methods=["POST"]),
         Route("/api/memory/{note_id}", memory_edit, methods=["PUT"]),
         Route("/api/memory/{note_id}", memory_delete, methods=["DELETE"]),
+        Route("/api/memory/{note_id}/keep", memory_keep, methods=["POST"]),
         Route("/api/chats", chats, methods=["GET"]),
         Route("/api/chats", chat_send, methods=["POST"]),
         Route("/api/chats/{chat_id}", chat_detail, methods=["GET"]),

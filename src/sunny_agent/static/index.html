@@ -158,6 +158,9 @@
   #memoryview textarea:focus { border-color:var(--cyan); outline:0; }
   .note { display:grid; gap:8px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
   .note .text { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .suggestions { display:grid; gap:10px; padding:14px; border:1px dashed var(--sun); border-radius:12px; }
+  .suggestions h3 { font-size:15px; color:var(--sun); }
+  .note.suggested { border-style:dashed; }
   .note .row button, #memoryview .add button { min-height:36px; padding:0 14px; }
   .msg .remember { float:right; min-height:28px; margin:-4px -6px 0 10px; padding:0 10px; font-size:13px; font-weight:500;
                    border-color:transparent; background:none; color:var(--muted); }
@@ -810,7 +813,8 @@ function confirmDelete(id) {
 refreshChats().catch(() => {});
 
 // -- memory: notes Sunny keeps for every chat and task ---------------------------------------
-const SOURCE_TEXT = { owner: "Added by you", chat: "Saved by you from a chat", task: "Saved by a task" };
+const SOURCE_TEXT = { owner: "Added by you", chat: "Saved by you from a chat", task: "Saved by a task",
+  summary: "From a chat summary, kept by you" };
 let memoryFrom = null;   // the chat a note being added came from
 let editing = null;      // the note being edited
 let memorySig = "";
@@ -825,10 +829,13 @@ function openMemory(text, fromChat) {
 }
 
 async function refreshMemory(prefill) {
-  const { notes } = await api("/api/memory");
-  $("memorycount").textContent = notes.length ? count(notes.length, "note") + " kept" : "Nothing kept yet.";
+  const all = (await api("/api/memory")).notes;
+  const notes = all.filter(n => n.status !== "suggested");
+  const offered = all.filter(n => n.status === "suggested");
+  $("memorycount").textContent = (notes.length ? count(notes.length, "note") + " kept" : "Nothing kept yet.")
+    + (offered.length ? " · " + count(offered.length, "suggestion") : "");
   if (lower !== "memory") return;
-  const sig = JSON.stringify(notes.map(n => [n.id, n.updated_at]));
+  const sig = JSON.stringify(all.map(n => [n.id, n.updated_at, n.status]));
   if (prefill === undefined && sig === memorySig) return;
   memorySig = sig;
   const box = $("memoryview");
@@ -860,6 +867,25 @@ async function refreshMemory(prefill) {
   add.append(input, row);
   box.appendChild(add);
 
+  if (offered.length) {
+    const sug = el("div", "suggestions");
+    sug.append(el("h3", "", "Suggested from your chats"),
+      el("p", "muted", "Sunny noticed these in your chats. They are not used until you keep them."));
+    for (const n of offered) {
+      const d = el("div", "note suggested");
+      const r = el("div", "row");
+      r.append(button("Keep", "", async () => {
+        try { await api("/api/memory/" + enc(n.id) + "/keep", "POST"); memorySig = ""; refreshMemory().catch(() => {}); }
+        catch (e) { showError(e.message); }
+      }), button("Dismiss", "", async () => {
+        await api("/api/memory/" + enc(n.id), "DELETE").catch(e => showError(e.message));
+        memorySig = ""; refreshMemory().catch(() => {});
+      }));
+      d.append(el("div", "text", n.text), el("span", "muted", "Suggested · " + when(n.created_at)), r);
+      sug.appendChild(d);
+    }
+    box.appendChild(sug);
+  }
   if (!notes.length) box.appendChild(el("p", "muted", "No notes yet."));
   for (const n of notes) {
     const d = el("div", "note");

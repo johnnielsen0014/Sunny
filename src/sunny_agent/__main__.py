@@ -97,6 +97,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     broker = ApprovalBroker()
     bridge = PermissionBridge(gate, broker, store)
     settings = SessionSettings(model=cfg.model, workspace=cfg.workspace, auth_mode=cfg.auth_mode,
+                               summary_model=cfg.raw.get("claude", {}).get("summary_model") or None,
                                coding_repos=jobs.repos if jobs else None)
     desktop = DesktopThread(WindowsBackend)
     # Preflight on the desktop thread itself, so the backend it builds is the one the tools reuse.
@@ -133,7 +134,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     awareness = Awareness(store, stop, specs, dusk=dusk, jobs=jobs, broker=broker, running=runner.running_ids,
                           desktop_checks=checks, memory=memory)
     chat = ChatService(store, stop, settings, repos=jobs.repos if jobs else None,
-                       status=lambda chat_id: awareness.snapshot(chat_id=chat_id))
+                       status=lambda chat_id: awareness.snapshot(chat_id=chat_id), suggest=memory.suggest)
 
     def on_cancel(task_id: str | None):
         if task_id is None:  # emergency stop: stop chat replies and cancel Dusk jobs
