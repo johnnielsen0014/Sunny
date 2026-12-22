@@ -263,3 +263,83 @@ def test_web_routes(parts):
         assert c.post("/api/chats/nope/messages", json={"text": "x"}, headers=H).status_code == 404
         assert c.delete(f"/api/chats/{cid}", headers=H).json()["deleted"] is True
         assert c.get(f"/api/chats/{cid}", headers=H).status_code == 404
+
+
+def test_brief_and_task_prompt(parts):
+    from sunny_agent.chat import BRIEF_REQUEST
+
+    client = FakeClient([init(), say("Idea."), result()], [init(), say("Do the thing\n\nSteps..."), result()])
+
+    async def go():
+        chat = service(parts, client)
+        cid = chat.send(None, "An idea")
+        await chat.wait_idle()
+        chat.draft_task(cid)
+        await chat.wait_idle()
+        return chat, cid
+
+    chat, cid = run(go())
+    assert client.prompts[1] == BRIEF_REQUEST
+    assert client.options[1].tools == [] and client.options[1].resume == "c1"
+    roles = [m["role"] for m in chat.db.messages(cid)]
+    assert roles == ["user", "assistant", "brief"]  # the request itself is not shown as John's message
+    assert chat.db.get(cid)["state"] == "idle"
+    p = chat.task_prompt(cid, "  My edited task  ")
+    assert p.startswith("My edited task\n\n---\nBackground")
+    assert "Owner: An idea" in p and "Sunny: Idea." in p and "Steps" not in p.split("---")[1]
+    with pytest.raises(ValueError):
+        chat.task_prompt(cid, " ")
+    chat.task_started(cid, "t1")
+    assert chat.db.messages(cid)[-1] == {**chat.db.messages(cid)[-1], "role": "task", "text": "t1"}
+
+
+def test_brief_needs_a_conversation_and_no_stop(parts):
+    store, stop, _ = parts
+    chat = service(parts, FakeClient())
+    cid = chat.db.create("t")
+    with pytest.raises(ValueError):
+        chat.draft_task(cid)
+    stop.set()
+    with pytest.raises(RuntimeError):
+        chat.draft_task(cid)
+
+
+def test_long_chats_are_trimmed_in_the_task(parts):
+    from sunny_agent.chat import MAX_CONTEXT_CHARS
+
+    chat = service(parts, FakeClient())
+    cid = chat.db.create("t")
+    for _ in range(10):
+        chat.db.add(cid, "user", "x" * 5000)
+    p = chat.task_prompt(cid, "Task")
+    assert "[earlier messages left out]" in p
+    assert len(p) < MAX_CONTEXT_CHARS + 500
+
+
+def test_web_task_from_chat(parts):
+    store, stop, settings = parts
+    broker = ApprovalBroker(timeout_seconds=5)
+    seen = []
+
+    async def execute(task_id, prompt, origin, resume):
+        seen.append((prompt, origin))
+        return TaskOutcome(TaskState.COMPLETED, text="ok")
+
+    runner = TaskRunner(store, broker, stop, execute)
+    chat = ChatService(store, stop, settings, client_factory=FakeClient())
+    cid = chat.db.create("Idea")
+    chat.db.add(cid, "user", "hello")
+    app = create_app(store, broker, stop, runner, chat=chat, token=TOKEN)
+    with TestClient(app, base_url="http://127.0.0.1:8080") as c:
+        assert c.post(f"/api/chats/{cid}/task", json={"brief": "Go"}).status_code == 403
+        assert c.post(f"/api/chats/{cid}/brief", headers=H).status_code == 409  # nothing to brief yet
+        assert c.post(f"/api/chats/{cid}/task", json={"brief": " "}, headers=H).status_code == 409
+        assert c.post("/api/chats/nope/task", json={"brief": "Go"}, headers=H).status_code == 404
+        r = c.post(f"/api/chats/{cid}/task", json={"brief": "Go"}, headers=H)
+        assert r.status_code == 201
+        tid = r.json()["id"]
+        assert c.get(f"/api/tasks/{tid}", headers=H).status_code == 200
+        msgs = c.get(f"/api/chats/{cid}", headers=H).json()["messages"]
+        assert msgs[-1]["role"] == "task" and msgs[-1]["text"] == tid
+        c.post("/api/stop", headers=H)
+        assert c.post(f"/api/chats/{cid}/task", json={"brief": "Go"}, headers=H).status_code == 409
