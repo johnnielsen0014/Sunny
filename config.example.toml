@@ -29,6 +29,13 @@ stop_hotkey = "ctrl+alt+shift+esc"
 log_retention_days = 30
 screenshot_retention_days = 7
 
+[browser]
+# "msedge" uses the Edge that ships with Windows, so no browser download is needed.
+channel = "msedge"
+# Extra sites to block. Major Australian banks and payment sites are always blocked;
+# add your own bank here if its address does not contain "bank".
+denied_domains = []
+
 [mira_listener]
 enabled = true
 bind = "192.168.30.10"

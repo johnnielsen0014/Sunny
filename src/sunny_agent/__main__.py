@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import logging
 import webbrowser
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from .approvals import ApprovalBroker
 from .coding import SPECS as CODING_SPECS
 from .coding import WorkerClient, build_coding_tools, credential_manager_token, pinned_context
 from .config import load
+from .doctor import report, run_checks
+from .logsetup import setup_logging
 from .permissions import SDK_SERVER, PermissionBridge
 from .policy import Origin, PolicyConfig, PolicyGate
 from .runner import TaskRunner
@@ -24,11 +27,14 @@ from .session import SessionSettings, build_options, run_task
 from .stopflag import StopFlag
 from .store import Store
 from .tools.backend import WindowsBackend
+from .tools.browser import SPECS as BROWSER_SPECS
+from .tools.browser import BrowserSession, build_browser_tools
 from .tools.files import FileTools
 from .tools.registry import SPECS, DesktopThread, build_tools
 from .mira_listener import create_mira_app
 from .web import create_app
 
+log = logging.getLogger("sunny")
 
 
 async def watch_stop_file(stop: StopFlag, runner: TaskRunner, every: float = 0.25) -> None:
@@ -46,6 +52,8 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     scrub_environment()
     cfg = load(config_path)
     Path(cfg.workspace, "tasks").mkdir(parents=True, exist_ok=True)
+    log_path = setup_logging(cfg.workspace)
+    log.info("Sunny starting")
     store = Store(cfg.database)
     for task_id in store.recover_after_restart():
         print(f"Task {task_id} was interrupted by a restart and is marked failed")
@@ -55,8 +63,9 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     policy = PolicyConfig(
         workspace=cfg.workspace,
         user_writable_roots=(str(home / "Downloads"), str(home / "AppData" / "Local" / "Temp"), str(home / "Desktop")),
+        denied_domains=tuple(cfg.raw.get("browser", {}).get("denied_domains", [])),
     )
-    specs = dict(SPECS)
+    specs = {**SPECS, **BROWSER_SPECS}
     coding_tools = []
     worker = cfg.raw.get("worker", {})
     cert = Path(worker.get("tls_cert_file", ""))
@@ -71,9 +80,22 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     broker = ApprovalBroker()
     bridge = PermissionBridge(gate, broker, store)
     settings = SessionSettings(model=cfg.model, workspace=cfg.workspace, auth_mode=cfg.auth_mode)
+    desktop = DesktopThread(WindowsBackend)
+    # Preflight on the desktop thread itself, so the backend it builds is the one the tools reuse.
+    checks = await desktop.run(lambda: run_checks(desktop._get))
+    summary = report(checks)
+    log.info("Desktop preflight:\n%s", summary)
+    if not all(c.ok for c in checks):
+        print(f"WARNING: some desktop checks failed; desktop tools may not work. Details in {log_path}")
+        print(summary)
     tools = build_tools(
-        DesktopThread(WindowsBackend), FileTools(Path(cfg.workspace)), stop, Path(cfg.workspace) / "screenshots"
+        desktop, FileTools(Path(cfg.workspace)), stop, Path(cfg.workspace) / "screenshots"
     )
+    browser_cfg = cfg.raw.get("browser", {})
+    browser = BrowserSession(
+        Path(cfg.workspace) / "browser-profile", gate.url_denied, channel=browser_cfg.get("channel", "msedge")
+    )
+    tools += build_browser_tools(browser, stop)
     tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools + coding_tools)
 
     async def execute(task_id: str, prompt: str, origin: Origin, resume: str | None):
@@ -102,7 +124,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         print("Mira listener is off (mira_listener.enabled or its certificate is missing)")
     watcher = asyncio.create_task(watch_stop_file(stop, runner))
     url = f"http://127.0.0.1:{cfg.ui_port}/"
-    print(f"Sunny is running at {url}")
+    print(f"Sunny is running at {url} (log: {log_path})")
     if open_browser:
         webbrowser.open(url)
     try:

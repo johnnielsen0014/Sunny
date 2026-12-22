@@ -48,3 +48,7 @@ Each decision records what was chosen and why. Dates are when the owner confirme
 
 ## ADR-013: Branch protection (2026-12-21)
 **Decision:** GitHub Pro, with a ruleset on `main` in each repository: pull requests required, force pushes and deletion blocked, tests required. The worker uses a fine-grained token limited to the repositories it may change.
+
+## ADR-015: Desktop backend without pywin32 (2026-12-22)
+**Decision:** The Windows desktop backend uses plain Windows calls through ctypes (SendInput, EnumWindows), mss for screenshots and the `uiautomation` package (comtypes) for UI Automation. pywinauto and pywin32 are no longer used. A preflight (`python -m sunny_agent.doctor`) runs at startup, a failed desktop backend gives a clear error on desktop tools only, and logs go to `C:\AI-Workspace\logs\sunny.log` with credentials removed.
+**Reason:** On the Surface (Windows build 26300), pywinauto failed to load pywin32's `win32ui` DLL, which broke `desktop_screenshot` and `window_list`.
