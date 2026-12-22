@@ -76,9 +76,12 @@ jobs:
           # Like the Claude program Sunny starts from .venv for a chat: it locks the folder until it is stopped.
           $held = "$env:RUNNER_TEMP\sunny\.venv\Scripts\held-test.exe"
           Copy-Item "$env:SystemRoot\System32\PING.EXE" $held
-          $p = Start-Process $held -ArgumentList "-n 600 127.0.0.1" -WindowStyle Hidden -PassThru
+          # Sunny's helpers run with the install folder as their working folder, which is what locks it.
+          $p = Start-Process $held -ArgumentList "-n 600 127.0.0.1" -WorkingDirectory "$env:RUNNER_TEMP\sunny" -WindowStyle Hidden -PassThru
           Start-Sleep -Seconds 1
-          try { Rename-Item "$env:RUNNER_TEMP\sunny" "sunny-lockcheck" -ErrorAction Stop; Rename-Item "$env:RUNNER_TEMP\sunny-lockcheck" "sunny"; Write-Host "note: this runner does not lock the folder" } catch { Write-Host "folder is locked, as on Dawn" }
+          $locked = $false
+          try { Rename-Item "$env:RUNNER_TEMP\sunny" "sunny-lockcheck" -ErrorAction Stop; Rename-Item "$env:RUNNER_TEMP\sunny-lockcheck" "sunny" } catch { $locked = $true }
+          if (-not $locked) { throw "test setup: the folder should be locked, as it was on Dawn" }
           powershell -ExecutionPolicy Bypass -File scripts/update-sunny.ps1 -Branch "${{ github.head_ref || github.ref_name }}" -Root "$env:RUNNER_TEMP\sunny" -NoStart
           if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { throw "the program running from the install folder was not stopped" }
           if (Test-Path $held) { throw "the update did not replace the install" }
