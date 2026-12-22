@@ -1,8 +1,8 @@
 """Sunny's memory: short notes the owner wants kept across chats and tasks.
 
 Notes live in Sunny's SQLite database on Dawn (table `memories`). The owner adds, edits and deletes them in
-the page. A task can search them, and can save one only with the owner's approval (the approval card shows
-the exact text), so nothing read from a web page or file can quietly plant a note that steers later work.
+the page. A task can search them and save one without asking (John's choice, PR 27); every saved note is
+listed in the Memory panel. Facts a chat summary offers are only suggestions until the owner keeps them.
 Chat mode has no tools; the page offers "Remember" on chat messages instead.
 
 Every chat reply and task sees the notes in its status snapshot (awareness.py), newest first, up to a budget.
