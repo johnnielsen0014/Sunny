@@ -1,0 +1,214 @@
+"""Sunny's page in a real Chromium, clicked like the owner would. Skipped where no browser is available
+(set SUNNY_TEST_CHROMIUM to a Chromium executable to run it)."""
+
+import asyncio
+import contextlib
+import os
+import threading
+import time
+from datetime import datetime
+
+import httpx
+import pytest
+import uvicorn
+
+from sunny_agent.approvals import ApprovalBroker
+from sunny_agent.coding import WorkerClient
+from sunny_agent.coding_jobs import CodingJobs
+from sunny_agent.dusk_status import DuskMonitor
+from sunny_agent.permissions import PermissionBridge
+from sunny_agent.policy import PolicyConfig, PolicyGate
+from sunny_agent.runner import TaskRunner
+from sunny_agent.session import TaskOutcome
+from sunny_agent.stopflag import StopFlag
+from sunny_agent.store import Store
+from sunny_agent.tools.registry import SPECS
+from sunny_agent.views import ScreenshotView
+from sunny_agent.web import create_app
+from sunny_common.states import TaskState
+from sunny_worker.jobs import JobRunner, RepoPolicy, WorkerSettings
+from sunny_worker.jobstore import JobStore
+from sunny_worker.server import create_app as create_worker
+
+CHROMIUM = os.environ.get("SUNNY_TEST_CHROMIUM") or ("/opt/pw-browsers/chromium" if os.path.exists("/opt/pw-browsers/chromium") else None)
+pytestmark = pytest.mark.skipif(not CHROMIUM, reason="needs Playwright and a Chromium")
+
+REPO = "johnnielsen0014/sunny"
+WORKSPACE = r"C:\AI-Workspace"
+OLD_FILES = [rf"{WORKSPACE}\screens\2026-12-{10 + i // 5:02}-{i:02}.png" for i in range(23)]
+
+
+class Sunny:
+    """The real page, runner, policy gate and approvals; only Claude and the desktop are faked."""
+
+    def __init__(self, tmp_path):
+        self.shots = tmp_path / "shots"
+        self.shots.mkdir()
+        self.store = Store(tmp_path / "s.db")
+        self.broker = ApprovalBroker()
+        self.stop = StopFlag(tmp_path / "STOP")
+        self.bridge = PermissionBridge(PolicyGate(PolicyConfig(workspace=WORKSPACE), SPECS, self.stop), self.broker, self.store)
+        self.deleted = False
+        self.wstore = JobStore(tmp_path / "jobs.db")
+        worker = create_worker(self.wstore, JobRunner(self.wstore, None, None, None, WorkerSettings(repos={REPO: RepoPolicy()})),
+                               "k" * 40, ("192.168.30.10",))
+        client = WorkerClient("https://192.168.40.10:8443", lambda: "k" * 40, verify=True)
+        client.transport = httpx.ASGITransport(app=worker, client=("192.168.30.10", 5000))
+        self.jobs = CodingJobs(client, self.store, self.stop, [REPO], interval=0.2)
+        self.runner = TaskRunner(self.store, self.broker, self.stop, self.execute)
+
+    async def tool(self, task_id, origin, name, args):
+        self.store.log(task_id, "tool_use", tool="mcp__sunny__" + name, data={"input": args})
+        return (await self.bridge.check("mcp__sunny__" + name, args, origin, task_id)).allowed
+
+    async def execute(self, task_id, prompt, origin, resume):
+        if "screenshots" in prompt:
+            await self.tool(task_id, origin, "fs_list", {"path": WORKSPACE + r"\screens"})
+            self.store.log(task_id, "assistant_text", data={"text": "61 files, 23 of them older than seven days."})
+            self.deleted = await self.tool(task_id, origin, "fs_delete", {"paths": OLD_FILES})
+        elif "search" in prompt:
+            await self.jobs.submit(task_id, REPO, prompt)
+        else:
+            self.store.log(task_id, "assistant_text", data={"text": "<img src=x onerror=\"document.title='owned'\">"})
+        return TaskOutcome(TaskState.COMPLETED)
+
+    def picture(self, png):
+        (self.shots / f"{datetime.now():%Y%m%d-%H%M%S-%f}.png").write_bytes(png)
+
+    async def online(self):
+        return "online"
+
+    def app(self):
+        return create_app(self.store, self.broker, self.stop, self.runner, token="page-token", poll_seconds=0.05,
+                          dusk=DuskMonitor(self.online), jobs=self.jobs, screenshots=ScreenshotView(self.shots))
+
+
+@contextlib.contextmanager
+def serving(sunny):
+    server = uvicorn.Server(uvicorn.Config(sunny.app(), host="127.0.0.1", port=0, log_level="warning", timeout_graceful_shutdown=1))
+
+    async def main():
+        watching = asyncio.create_task(sunny.jobs.run())
+        await server.serve()
+        watching.cancel()
+
+    thread = threading.Thread(target=lambda: asyncio.run(main()), daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.02)
+    try:
+        yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}/"
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+@pytest.fixture
+def opened(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    sunny = Sunny(tmp_path)
+    with serving(sunny) as url, sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=CHROMIUM)
+        page = browser.new_page(viewport={"width": 1440, "height": 870})
+        page.set_default_timeout(8000)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        page.goto(url)
+        yield sunny, page
+        browser.close()
+    assert errors == []
+
+
+def start(page, text):
+    page.fill("#prompt", text)
+    page.press("#prompt", "Enter")
+
+
+def test_approving_from_the_page(opened):
+    sunny, page = opened
+    start(page, "Clear out screenshots older than a week")
+    page.wait_for_selector(".approval")
+    card = page.inner_text(".approval")
+    assert "Delete 23 items" in card and all(f in card for f in OLD_FILES)
+    page.wait_for_selector("#dawn:has-text('Waiting for you')")
+    steps = page.inner_text("#detail")
+    assert "You asked: Clear out screenshots older than a week" in steps and rf"Listing {WORKSPACE}\screens" in steps
+    assert "Paused to ask you" in steps and "{" not in steps
+    assert not sunny.deleted
+    page.click("#tabs >> text=Dusk")  # approvals stay in reach on every tab
+    page.click("text=Approve once")
+    page.wait_for_selector("#detail:has-text('You approved it')")
+    page.wait_for_selector("#detail .step:has-text('Done')")
+    assert sunny.deleted and page.locator(".approval").count() == 0
+
+
+def test_denying_from_the_page(opened):
+    sunny, page = opened
+    start(page, "Clear out screenshots older than a week")
+    page.click("text=Deny")
+    page.wait_for_selector("#detail:has-text('You denied it')")
+    assert not sunny.deleted
+
+
+def test_text_is_never_run_as_html_and_raw_events_are_available(opened):
+    _, page = opened
+    start(page, "say something odd")
+    page.wait_for_selector("#detail:has-text('<img src=x')")
+    assert page.locator("#detail img").count() == 0 and page.title() == "Sunny"
+    page.click("text=Technical details")
+    page.wait_for_selector("#detail:has-text('task_created')")
+
+
+def test_tabs_show_dawns_picture_and_dusks_log(opened):
+    import io
+
+    from PIL import Image
+
+    sunny, page = opened
+    assert page.is_visible("#shotempty")
+    buf = io.BytesIO()
+    Image.new("RGB", (60, 40), "teal").save(buf, "PNG")
+    sunny.picture(buf.getvalue())
+    start(page, "Add a search function to Sunny")
+    page.wait_for_selector("#shot")
+    assert page.locator("#shot").evaluate("async e => { await e.decode(); return e.naturalWidth; }") == 60
+    assert not page.is_visible("#log")
+
+    page.wait_for_selector("#jobs .job")
+    [job] = sunny.wstore.list()
+    sunny.wstore.set_state(job["id"], TaskState.RUNNING)
+    sunny.wstore.log(job["id"], "running tests")
+    page.wait_for_selector("#jobs .tail:has-text('running tests')")
+    page.click("#tabs >> text=All")
+    page.wait_for_selector("#log:has-text('running tests')")
+    assert page.is_visible("#shot")
+    page.click("#dusk")
+    assert not page.is_visible("#shot") and page.is_visible("#joblist .job") and not page.is_visible("#detail")
+    page.click(".task")
+    assert page.is_visible("#detail") and not page.is_visible("#joblist")
+
+
+def test_stop_and_resume_buttons(opened):
+    sunny, page = opened
+    start(page, "Clear out screenshots older than a week")
+    page.wait_for_selector(".approval")
+    page.click("#stop")
+    page.wait_for_selector("#stopped")
+    page.wait_for_selector("#dawn:has-text('Stopped')")
+    assert sunny.stop.is_set() and not sunny.deleted and page.locator(".approval").count() == 0
+    page.click("#resume")
+    page.wait_for_selector("#stopped", state="hidden")
+    assert not sunny.stop.is_set()
+
+
+@pytest.mark.parametrize("width", [1440, 1000, 390])
+def test_no_sideways_scrolling(opened, width):
+    _, page = opened
+    page.set_viewport_size({"width": width, "height": 800})
+    start(page, "Clear out screenshots older than a week")
+    page.wait_for_selector(".approval")
+    page.click("#tabs >> text=All")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
