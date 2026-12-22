@@ -8,7 +8,7 @@ pending approval without involving the model.
 from __future__ import annotations
 
 import asyncio
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from sunny_common.states import TaskState
 
@@ -34,6 +34,9 @@ class TaskRunner:
         self._tasks: dict[str, asyncio.Task] = {}
         self._sessions: dict[str, str] = {}
         self._origins: dict[str, Origin] = {}
+        # Called with a task id when the owner cancels it, and on emergency stop (task id None),
+        # so remote coding jobs are cancelled too.
+        self.on_cancel: Callable[[str | None], Any] | None = None
 
     def submit(self, prompt: str, origin: Origin = Origin.USER) -> str:
         if self.stop_flag.is_set():
@@ -53,7 +56,18 @@ class TaskRunner:
             raise RuntimeError("Emergency stop is active")
         self._start(task_id, CONTINUE_PROMPT, self._origins.get(task_id, Origin.USER), self._sessions.get(task_id))
 
+    def _notify_cancel(self, task_id: str | None) -> None:
+        if self.on_cancel is None:
+            return
+        try:
+            result = self.on_cancel(task_id)
+            if asyncio.iscoroutine(result):
+                asyncio.get_running_loop().create_task(result)
+        except Exception:  # noqa: BLE001 - cancelling local work must never fail because of Dusk
+            pass
+
     def cancel(self, task_id: str) -> bool:
+        self._notify_cancel(task_id)
         running = self._tasks.get(task_id)
         if running and not running.done():
             running.cancel()
@@ -71,6 +85,7 @@ class TaskRunner:
             if not running.done():
                 running.cancel()
         self.store.log(None, "emergency_stop", data={"reason": reason})
+        self._notify_cancel(None)
 
     def running_ids(self) -> list[str]:
         return [tid for tid, t in self._tasks.items() if not t.done()]

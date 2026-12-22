@@ -24,6 +24,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Route
 
 from .approvals import ApprovalBroker
+from .coding_jobs import NOT_SENT, CodingJobs, public
 from .dusk_status import DuskMonitor
 from .policy import Origin
 from .runner import TaskRunner
@@ -68,6 +69,7 @@ def create_app(
     token: str | None = None,
     poll_seconds: float = 0.5,
     dusk: DuskMonitor | None = None,
+    jobs: CodingJobs | None = None,
 ) -> Starlette:
     token = token or secrets.token_urlsafe(32)
     dusk = dusk or DuskMonitor(None)
@@ -138,7 +140,64 @@ def create_app(
                 status = dusk.status()
         else:
             status = dusk.status()
-        return JSONResponse({"status": status}, headers={"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"})
+        body: dict[str, Any] = {"status": status}
+        if jobs is not None and status == "online":
+            # Real counts from Dusk's own job list (None when the last listing failed).
+            body["running"] = jobs.activity.get("running")
+            body["queued"] = jobs.activity.get("queued")
+        body["attention"] = bool(jobs and jobs.attention())
+        return JSONResponse(body, headers={"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"})
+
+    def _no_jobs() -> Response:
+        return JSONResponse({"error": "Dusk is not configured"}, status_code=404)
+
+    async def coding_jobs(request: Request) -> Response:
+        if jobs is None:
+            return JSONResponse({"jobs": [], "configured": False})
+        task = request.query_params.get("task") or None
+        return JSONResponse({"jobs": [public(j) for j in jobs.db.list(limit=50, task_id=task)], "configured": True})
+
+    async def coding_logs(request: Request) -> Response:
+        if jobs is None:
+            return _no_jobs()
+        try:
+            lines = await asyncio.wait_for(jobs.logs(request.path_params["job_id"]), timeout=10)
+        except KeyError:
+            return JSONResponse({"error": "unknown job"}, status_code=404)
+        except Exception as exc:  # noqa: BLE001
+            from .coding import explain
+
+            return JSONResponse({"error": explain(exc)}, status_code=502)
+        return JSONResponse({"logs": lines})
+
+    async def coding_cancel(request: Request) -> Response:
+        # Allowed during emergency stop on purpose: stopping work must always be possible.
+        if jobs is None:
+            return _no_jobs()
+        try:
+            job = await jobs.cancel(request.path_params["job_id"])
+        except KeyError:
+            return JSONResponse({"error": "unknown job"}, status_code=404)
+        return JSONResponse({"job": public(job), "confirmed": job["state"] == "cancelled"})
+
+    async def coding_ack(request: Request) -> Response:
+        if jobs is None:
+            return _no_jobs()
+        return JSONResponse({"ok": jobs.acknowledge(request.path_params["job_id"])})
+
+    async def coding_retry(request: Request) -> Response:
+        if jobs is None:
+            return _no_jobs()
+        job = jobs.db.get(request.path_params["job_id"])
+        if job is None or job["state"] != NOT_SENT:
+            return JSONResponse({"error": "only a job that never reached Dusk can be sent again"}, status_code=409)
+        try:
+            sent = await jobs.submit(job["task_id"], job["repo"], job["instructions"], job["base_branch"], retry_of=job["job_id"])
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except ConnectionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=502)
+        return JSONResponse({"job": public(sent)})
 
     async def stream(request: Request) -> Response:
         after = int(request.query_params.get("after", "0") or 0)
@@ -170,6 +229,11 @@ def create_app(
         Route("/api/resume", resume, methods=["POST"]),
         Route("/api/stream", stream, methods=["GET"]),
         Route("/api/dusk", dusk_status, methods=["GET"]),
+        Route("/api/coding/jobs", coding_jobs, methods=["GET"]),
+        Route("/api/coding/jobs/{job_id}/logs", coding_logs, methods=["GET"]),
+        Route("/api/coding/jobs/{job_id}/cancel", coding_cancel, methods=["POST"]),
+        Route("/api/coding/jobs/{job_id}/ack", coding_ack, methods=["POST"]),
+        Route("/api/coding/jobs/{job_id}/retry", coding_retry, methods=["POST"]),
     ]
     return Starlette(routes=routes, middleware=[Middleware(Guard, token=token)])
 

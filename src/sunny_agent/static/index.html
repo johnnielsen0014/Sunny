@@ -7,20 +7,22 @@
 <title>Sunny</title>
 <style>
   :root { --bg:#fafaf7; --fg:#1d1d1b; --muted:#6b6b66; --line:#e2e1dc; --accent:#c98a00; --danger:#b3261e; --ok:#2e7d32;
-          --dot-green:#2e7d32; --dot-red:#c62828; --dot-amber:#b26a00; --dot-grey:#8a8984; }
+          --dot-green:#2e7d32; --dot-red:#c62828; --dot-amber:#b26a00; --dot-grey:#8a8984; --dot-blue:#1e66d0; }
   @media (prefers-color-scheme: dark) { :root { --bg:#191917; --fg:#ecebe6; --muted:#9b9a94; --line:#33332f;
-          --dot-green:#5cc062; --dot-red:#f0645a; --dot-amber:#f0b429; --dot-grey:#8f8e88; } }
+          --dot-green:#5cc062; --dot-red:#f0645a; --dot-amber:#f0b429; --dot-grey:#8f8e88; --dot-blue:#6aa5ff; } }
   * { box-sizing:border-box; }
   body { margin:0; font:15px/1.45 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
   header { position:sticky; top:0; z-index:20; background:var(--bg); display:flex; align-items:center; gap:12px; padding:12px 20px; border-bottom:1px solid var(--line); }
   header h1 { font-size:18px; margin:0; flex:1; }
   #stop { background:var(--danger); color:#fff; border:0; border-radius:6px; padding:10px 18px; font-weight:700; cursor:pointer; flex-shrink:0; }
-  .dusk { display:inline-flex; align-items:center; gap:7px; min-width:0; padding:5px 10px; border:1px solid var(--line); border-radius:999px; font-size:13px; white-space:nowrap; }
+  .dusk { font:inherit; color:inherit; background:transparent; cursor:pointer; display:inline-flex; align-items:center; gap:7px; min-width:0; padding:5px 10px; border:1px solid var(--line); border-radius:999px; font-size:13px; white-space:nowrap; }
   .dusk .txt { overflow:hidden; text-overflow:ellipsis; }
   .dusk .dot { width:10px; height:10px; border-radius:50%; flex-shrink:0; background:var(--dot-grey); }
   .dusk[data-tone="green"] .dot { background:var(--dot-green); }
   .dusk[data-tone="red"] .dot { background:var(--dot-red); }
   .dusk[data-tone="amber"] .dot { background:var(--dot-amber); }
+  .dusk[data-tone="blue"] .dot { background:var(--dot-blue); }
+  .dusk[data-tone="blue"] { border-color:var(--dot-blue); }
   .dusk[data-tone="red"] { border-color:var(--dot-red); }
   .dusk[data-tone="amber"] { border-color:var(--dot-amber); }
   #resume { display:none; }
@@ -41,6 +43,18 @@
   .row { display:flex; gap:8px; margin-top:8px; }
   .approve { border-color:var(--ok); color:var(--ok); }
   .deny { border-color:var(--danger); color:var(--danger); }
+  .job { border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:12px; }
+  .job .top { display:flex; justify-content:space-between; font-size:12px; letter-spacing:.08em; color:var(--muted); }
+  .job .badge { letter-spacing:0; font-weight:600; }
+  .job .badge.ok { color:var(--ok); } .job .badge.bad { color:var(--danger); } .job .badge.run { color:var(--dot-blue); } .job .badge.warn { color:var(--dot-amber); }
+  .job h4 { margin:6px 0; font-size:15px; }
+  .job .meta { font-size:13px; color:var(--muted); }
+  .job .failed { color:var(--danger); font-weight:700; }
+  .job pre { white-space:pre-wrap; word-break:break-word; font-size:12px; max-height:260px; overflow:auto; background:rgba(127,127,127,.08); padding:8px; border-radius:6px; }
+  .job a { color:inherit; }
+  .notice { border-width:2px; border-color:var(--dot-blue); }
+  #panel { display:none; }
+  #panel.open { display:block; }
   @media (max-width: 640px) {
     header { padding:10px 12px; gap:8px; }
     main { grid-template-columns: 1fr; }
@@ -52,9 +66,9 @@
 <body>
 <header>
   <h1>Sunny</h1>
-  <div id="dusk" class="dusk" data-tone="grey" role="status" aria-live="polite" title="Checking whether the coding worker on Dusk is available">
-    <span class="dot" aria-hidden="true"></span><span class="txt">Dusk · Checking</span>
-  </div>
+  <button id="dusk" class="dusk" type="button" data-tone="grey" aria-controls="panel" aria-expanded="false" title="Checking whether the coding worker on Dusk is available">
+    <span class="dot" aria-hidden="true"></span><span class="txt" role="status" aria-live="polite">Dusk · Checking</span>
+  </button>
   <button id="resume" type="button">Resume after stop</button>
   <button id="stop" type="button">STOP</button>
 </header>
@@ -67,6 +81,8 @@
   </aside>
   <section>
     <div id="banners"></div>
+    <div id="notices"></div>
+    <div id="panel" aria-label="Dusk coding jobs"><h3>Dusk coding jobs</h3><div id="paneljobs"></div></div>
     <div id="approvals"></div>
     <div id="detail"><p class="state">Pick a task to see its steps.</p></div>
   </section>
@@ -131,6 +147,8 @@ async function refreshDetail() {
     row.appendChild(g);
   }
   box.appendChild(row);
+  const tj = el("div", ""); tj.id = "taskjobs"; box.appendChild(tj);
+  renderJobs();
   for (const e of events) {
     const d = el("div", "ev");
     d.appendChild(el("div", "k", e.at + " · " + e.kind + (e.tool ? " · " + e.tool : "")));
@@ -184,7 +202,7 @@ es.addEventListener("state", ev => {
 let pendingRefresh = null;
 es.onmessage = () => {
   if (pendingRefresh) return;
-  pendingRefresh = setTimeout(() => { pendingRefresh = null; refreshTasks().catch(() => {}); refreshDetail().catch(() => {}); }, 300);
+  pendingRefresh = setTimeout(() => { pendingRefresh = null; refreshTasks().catch(() => {}); refreshDetail().catch(() => {}); refreshJobs().catch(() => {}); }, 300);
 };
 // Dusk worker status. The page only asks Sunny; Sunny checks Dusk with its own token.
 const DUSK = {
@@ -192,35 +210,163 @@ const DUSK = {
   online:         ["green", "Online",            "Dusk answered an authenticated health check. This does not check Claude usage limits or GitHub access."],
   unreachable:    ["red",   "Unreachable",       "Sunny could not reach Dusk (refused, timed out or no network)."],
   credentials:    ["amber", "Check credentials", "The worker token is missing from Credential Manager or Dusk rejected it."],
+  working:        ["blue",  "Working",           "Dusk is running a coding job."],
+  attention:      ["amber", "Attention required", "A coding job needs you (usage limit reached, or a cancel request could not be delivered)."],
   forbidden:      ["amber", "Access denied",     "Dusk refused this computer (HTTP 403)."],
   certificate:    ["amber", "Certificate error", "Dusk's certificate did not match the trusted worker certificate."],
   not_configured: ["grey",  "Not configured",    "The [worker] section of config.toml is missing its URL or certificate file."],
   unknown:        ["grey",  "Status unknown",    "Sunny cannot tell whether Dusk is available right now."],
 };
-function renderDusk(status) {
-  const [tone, label, help] = DUSK[status] || DUSK.unknown;
+function renderDusk(status, info) {
+  info = info || {};
+  let key = status;
+  let extra = "";
+  if (status === "online" && info.attention) key = "attention";
+  else if (status === "online" && info.running > 0) {
+    key = "working";
+    if (info.queued > 0) extra = " · " + info.queued + " queued";
+  }
+  const [tone, label, help] = DUSK[key] || DUSK.unknown;
   const box = document.getElementById("dusk");
   box.dataset.tone = tone;
-  box.title = help;
-  box.querySelector(".txt").textContent = "Dusk · " + label;
+  box.title = help + " Click to see coding jobs.";
+  box.querySelector(".txt").textContent = "Dusk · " + label + extra;
 }
 let duskBusy = false;
 async function checkDusk(fresh) {
   if (duskBusy) return;
   duskBusy = true;
   try {
-    const { status } = await api("/api/dusk" + (fresh ? "?refresh=1" : ""));
-    renderDusk(status);
+    const info = await api("/api/dusk" + (fresh ? "?refresh=1" : ""));
+    renderDusk(info.status, info);
   } catch (e) {
     renderDusk("unknown");  // never leave a stale green
   } finally {
     duskBusy = false;
   }
 }
-setInterval(() => { if (!document.hidden) checkDusk(false); }, 10000);
+setInterval(() => { if (!document.hidden) { checkDusk(false); refreshJobs().catch(() => {}); } }, 10000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkDusk(true); });
 checkDusk(true);
 
+// Dusk coding jobs: cards in the task, the panel behind the header indicator, and finish notices.
+const STATE_TEXT = { queued: ["Queued", "run"], running: ["Running", "run"], completed: ["Completed", "ok"],
+  failed: ["Failed", "bad"], cancelled: ["Cancelled", "warn"], usage_limit_reached: ["Usage limit reached", "warn"],
+  not_sent: ["Not sent", "bad"] };
+const FINAL = ["completed", "failed", "cancelled", "usage_limit_reached"];
+let jobsCache = [];
+
+function localTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+function jobCard(j, asNotice) {
+  const d = el("div", "job" + (asNotice ? " notice" : ""));
+  const top = el("div", "top");
+  top.appendChild(el("span", "", "DUSK"));
+  let [label, cls] = STATE_TEXT[j.state] || [j.state, ""];
+  if (j.state === "completed" && j.tests === "failed") { label = "Completed · tests failed"; cls = "bad"; }
+  top.appendChild(el("span", "badge " + cls, (cls === "ok" ? "✓ " : "● ") + label));
+  d.appendChild(top);
+  d.appendChild(el("h4", "", j.title));
+  d.appendChild(el("div", "meta", "Repository: " + (j.repo || "").split("/").pop() + " · Job " + j.job_id));
+  d.appendChild(el("div", "meta", "Started: " + localTime(j.submitted_at) + (j.finished_at ? " · Finished: " + localTime(j.finished_at) : "")));
+  if (j.detail) d.appendChild(el("div", "meta", "Dusk: " + j.detail));
+  if (FINAL.includes(j.state) && j.state === "completed") {
+    if (j.tests === "failed") d.appendChild(el("div", "failed", "Tests: FAILED"));
+    else d.appendChild(el("div", "", "Tests: " + (j.tests === "passed" ? "Passed" : "Not run")));
+    if (j.no_changes) d.appendChild(el("div", "", "No files were changed, so no pull request was opened."));
+  }
+  if (j.pr_url) {
+    const p = el("div", "");
+    p.appendChild(document.createTextNode("Draft PR: "));
+    const a = el("a", "", "#" + j.pr_url.split("/").pop());
+    a.href = j.pr_url; a.target = "_blank"; a.rel = "noopener noreferrer";
+    p.appendChild(a);
+    d.appendChild(p);
+  }
+  if (j.state === "completed" && j.pr_url) d.appendChild(el("div", "meta", "Ready for review. Nothing has been merged or deployed."));
+  if (j.cancel_note) d.appendChild(el("div", "meta", j.cancel_note));
+  if (j.contact_error && !FINAL.includes(j.state)) d.appendChild(el("div", "meta", "Can't reach Dusk right now (" + j.contact_error + "). The job is kept and checked again automatically."));
+  if (j.summary) {
+    d.appendChild(el("div", "meta", "Dusk's summary (from the worker, not checked by Sunny):"));
+    d.appendChild(el("pre", "", j.summary));
+  }
+  const row = el("div", "row");
+  if (j.state !== "not_sent") {
+    const logBtn = el("button", "", FINAL.includes(j.state) ? "View log" : "View progress");
+    const logBox = el("pre", "");
+    logBox.style.display = "none";
+    logBtn.addEventListener("click", async () => {
+      if (logBox.style.display === "block") { logBox.style.display = "none"; return; }
+      logBox.style.display = "block"; logBox.textContent = "Loading…";
+      try {
+        const { logs } = await api("/api/coding/jobs/" + encodeURIComponent(j.job_id) + "/logs");
+        logBox.textContent = logs.map(l => l.at + " " + l.line).join("\n") || "(no log lines yet)";
+      } catch (e) { logBox.textContent = e.message; }
+    });
+    row.appendChild(logBtn);
+    d.appendChild(logBox);
+  }
+  if (["queued", "running", "not_sent"].includes(j.state)) {
+    const c = el("button", "deny", j.state === "not_sent" ? "Discard" : "Cancel job");
+    c.addEventListener("click", async () => {
+      c.disabled = true; c.textContent = "Cancelling…";
+      try {
+        const r = await api("/api/coding/jobs/" + encodeURIComponent(j.job_id) + "/cancel", "POST");
+        if (!r.confirmed && r.job.state !== "cancelled") showError("Dusk has not confirmed the cancellation yet. Sunny will keep trying.");
+      } catch (e) { showError(e.message); }
+      refreshJobs();
+    });
+    row.appendChild(c);
+  }
+  if (j.state === "not_sent") {
+    const r = el("button", "approve", "Send again");
+    r.addEventListener("click", () => api("/api/coding/jobs/" + encodeURIComponent(j.job_id) + "/retry", "POST").then(refreshJobs).catch(e => showError(e.message)));
+    row.appendChild(r);
+  }
+  if (asNotice) {
+    const ok = el("button", "", "Dismiss");
+    ok.addEventListener("click", () => api("/api/coding/jobs/" + encodeURIComponent(j.job_id) + "/ack", "POST").then(refreshJobs).catch(e => showError(e.message)));
+    row.appendChild(ok);
+  }
+  d.appendChild(row);
+  return d;
+}
+
+function renderJobs() {
+  const notices = document.getElementById("notices");
+  notices.replaceChildren();
+  for (const j of jobsCache.filter(j => FINAL.includes(j.state) && !j.acknowledged)) notices.appendChild(jobCard(j, true));
+  const panel = document.getElementById("paneljobs");
+  panel.replaceChildren();
+  if (!jobsCache.length) panel.appendChild(el("p", "state", "No coding jobs yet. Ask Sunny for coding work and it goes to Dusk."));
+  for (const j of jobsCache) panel.appendChild(jobCard(j, false));
+  const box = document.getElementById("taskjobs");
+  if (box && selected) {
+    box.replaceChildren();
+    for (const j of jobsCache.filter(j => j.task_id === selected)) box.appendChild(jobCard(j, false));
+  }
+}
+
+let jobsBusy = false;
+async function refreshJobs() {
+  if (jobsBusy) return;
+  jobsBusy = true;
+  try { jobsCache = (await api("/api/coding/jobs")).jobs; renderJobs(); }
+  finally { jobsBusy = false; }
+}
+
+document.getElementById("dusk").addEventListener("click", () => {
+  const panel = document.getElementById("panel");
+  const open = panel.classList.toggle("open");
+  document.getElementById("dusk").setAttribute("aria-expanded", String(open));
+  if (open) { refreshJobs().catch(() => {}); panel.scrollIntoView({ block: "nearest" }); }
+});
+
+refreshJobs().catch(() => {});
 refreshTasks().catch(e => showError(e.message));
 </script>
 </body>
