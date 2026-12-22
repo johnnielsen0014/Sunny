@@ -65,6 +65,46 @@ function Start-Sunny {
     Start-Process -FilePath $py -ArgumentList @("-m", "sunny_agent", "--config", "config.toml") -WorkingDirectory $Root
 }
 
+function Test-Python($exe) {
+    # A real Python 3.11+. The Microsoft Store "python" stub fails this check (it only prints a message).
+    $ErrorActionPreference = "Continue"
+    if (-not $exe -or -not (Test-Path $exe)) { return $false }
+    try { & $exe -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)" 2>$null | Out-Null } catch { return $false }
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Find-BasePython($previous) {
+    $ErrorActionPreference = "Continue"
+    $candidates = @()
+    # 1. The Python the current install was built with (from its venv's pyvenv.cfg).
+    if ($previous) {
+        $cfg = Join-Path $previous ".venv\pyvenv.cfg"
+        if (Test-Path $cfg) {
+            foreach ($line in Get-Content $cfg) {
+                if ($line -match '^\s*executable\s*=\s*(.+)$') { $candidates += $Matches[1].Trim() }
+                if ($line -match '^\s*home\s*=\s*(.+)$') { $candidates += (Join-Path $Matches[1].Trim() "python.exe") }
+            }
+        }
+    }
+    # 2. The py launcher.
+    $py = Get-Command py -ErrorAction SilentlyContinue
+    if ($py) {
+        foreach ($v in "-3.12", "-3.13", "-3") {
+            try { $exe = (& py $v -c "import sys; print(sys.executable)" 2>$null) } catch { $exe = $null }
+            if ($LASTEXITCODE -eq 0 -and $exe) { $candidates += "$exe".Trim() }
+        }
+    }
+    # 3. Usual install folders (per-user winget/python.org, then all users).
+    foreach ($v in "312", "313", "311") {
+        $candidates += (Join-Path $env:LOCALAPPDATA "Programs\Python\Python$v\python.exe")
+        $candidates += "C:\Program Files\Python$v\python.exe"
+    }
+    # 4. python on PATH, but never the Store alias.
+    Get-Command python -All -ErrorAction SilentlyContinue | ForEach-Object { $candidates += $_.Source }
+    foreach ($c in $candidates) { if (Test-Python $c) { return $c } }
+    throw "No Python 3.11+ found. Install it with: winget install -e --id Python.Python.3.12 --scope user"
+}
+
 function Get-Backups {
     Get-ChildItem $Parent -Directory -Filter "$Name-backup-*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending
 }
@@ -127,9 +167,10 @@ try {
         Say "Added the [worker] section for Dusk to config.toml"
     }
     Say "Creating the virtual environment and installing (a few minutes)"
-    $pyCmd = Get-Command py -ErrorAction SilentlyContinue
-    if ($pyCmd) { & py -3.12 -m venv (Join-Path $Root ".venv") } else { & python -m venv (Join-Path $Root ".venv") }
-    if ($LASTEXITCODE -ne 0) { throw "Could not create the virtual environment" }
+    $basePy = Find-BasePython $backup
+    Say "Using Python at $basePy"
+    & $basePy -m venv (Join-Path $Root ".venv")
+    if ($LASTEXITCODE -ne 0) { throw "Could not create the virtual environment with $basePy" }
     $py = Join-Path $Root ".venv\Scripts\python.exe"
     & $py -m pip install --quiet --disable-pip-version-check --upgrade pip
     & $py -m pip install --quiet --disable-pip-version-check -e $Root
