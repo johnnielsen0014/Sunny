@@ -343,3 +343,33 @@ def test_web_task_from_chat(parts):
         assert msgs[-1]["role"] == "task" and msgs[-1]["text"] == tid
         c.post("/api/stop", headers=H)
         assert c.post(f"/api/chats/{cid}/task", json={"brief": "Go"}, headers=H).status_code == 409
+
+
+def test_each_reply_gets_a_fresh_status_snapshot(parts):
+    store, stop, settings = parts
+    client = FakeClient([init(), say("a"), result()], [init(), say("b"), result()], [init(), say("c"), result()])
+    calls = []
+
+    def status(chat_id):
+        calls.append(chat_id)
+        if len(calls) == 3:
+            raise RuntimeError("boom")
+        return f"<sunny_status>snapshot {len(calls)}</sunny_status>"
+
+    async def go():
+        chat = ChatService(store, stop, settings, client_factory=client, status=status)
+        cid = chat.send(None, "one")
+        await chat.wait_idle()
+        chat.send(cid, "two")
+        await chat.wait_idle()
+        chat.send(cid, "three")
+        await chat.wait_idle()
+        return chat, cid
+
+    chat, cid = run(go())
+    assert calls == [cid, cid, cid]
+    assert client.options[0].system_prompt.endswith("<sunny_status>snapshot 1</sunny_status>")
+    assert client.options[1].system_prompt.endswith("<sunny_status>snapshot 2</sunny_status>")
+    assert "could not be read" in client.options[2].system_prompt  # a broken snapshot never stops the reply
+    assert chat.db.messages(cid)[-1]["text"] == "c"
+    assert all(o.tools == [] for o in client.options)
