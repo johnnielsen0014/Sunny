@@ -36,6 +36,6 @@ Add these to the end of the `-File` form:
 
 ## Live check after an update
 
-1. Sunny opens with a green **Dusk · Online** in its header.
-2. On Dusk, run `sudo systemctl stop sunny-worker`. Within about 20 seconds the header turns red: **Dusk · Unreachable**.
-3. On Dusk, run `sudo systemctl start sunny-worker`. Within about 20 seconds the header turns green again.
+1. Sunny opens with **Dusk Online** (blue-green dot) in its header.
+2. On Dusk, run `sudo systemctl stop sunny-worker`. Within about 20 seconds the dot turns red: **Dusk Unreachable**.
+3. On Dusk, run `sudo systemctl start sunny-worker`. Within about 20 seconds the dot turns blue-green again.

@@ -15,8 +15,8 @@ You -> Sunny's page on Dawn -> Claude (Agent SDK, subscription login)
 3. Sunny refuses the request on Dawn if the emergency stop is on or the repository is not allowed.
 4. Otherwise Sunny records the job in its own database and sends it to Dusk.
 5. Claude replies with the job id and ends its turn. Watching the job costs no Claude usage.
-6. A background loop asks Dusk for its job list every `poll_seconds` (default 10). It updates each record, and the header shows **Working** or **Working · N queued** from Dusk's real counts.
-7. When a job finishes, Sunny writes one notice into the task's history and shows a card at the top of the page until you dismiss it. The card shows:
+6. A background loop asks Dusk for its job list every `poll_seconds` (default 10). It updates each record, and the header shows **Working** or **Working, N queued** from Dusk's real counts.
+7. When a job finishes, Sunny writes one notice into the task's history and shows a card in the right-hand column until you dismiss it. The card shows:
    - the tests result, with failures in red even when a draft PR was opened;
    - the draft PR link;
    - "no files changed" when Dusk changed nothing;
@@ -48,6 +48,6 @@ You -> Sunny's page on Dawn -> Claude (Agent SDK, subscription login)
 
 1. Update Dawn with the one-line updater in [DEPLOY-DAWN.md](DEPLOY-DAWN.md).
 2. In Sunny's page, type: *Ask Dusk to inspect the Sunny repository README and tell me its first heading. Do not change any files, create a branch, open a pull request or deploy anything.*
-3. The task shows a **DUSK** card with the real job id, and the header shows **Working**.
+3. A **Dusk coding job** card with the real job id appears on the right, and the header shows **Working**.
 4. Without you doing anything else, a **Completed** card appears with "No files were changed" and Dusk's answer.
-5. Click the header to see the job in the jobs panel. Restart Sunny and check that the job is still there.
+5. Click **Dusk** in the header to see its log and the list of all jobs. Restart Sunny and check that the job is still there.

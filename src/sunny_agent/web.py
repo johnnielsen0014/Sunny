@@ -30,6 +30,7 @@ from .policy import Origin
 from .runner import TaskRunner
 from .stopflag import StopFlag
 from .store import Store
+from .views import ScreenshotView
 
 TOKEN_HEADER = "x-sunny-token"
 ALLOWED_HOSTS = ("127.0.0.1", "localhost")
@@ -70,6 +71,7 @@ def create_app(
     poll_seconds: float = 0.5,
     dusk: DuskMonitor | None = None,
     jobs: CodingJobs | None = None,
+    screenshots: ScreenshotView | None = None,
 ) -> Starlette:
     token = token or secrets.token_urlsafe(32)
     dusk = dusk or DuskMonitor(None)
@@ -98,7 +100,7 @@ def create_app(
         task = store.get_task(task_id)
         if task is None:
             return JSONResponse({"error": "not found"}, status_code=404)
-        return JSONResponse({"task": task, "events": store.events(task_id)})
+        return JSONResponse({"task": task, "events": store.events(task_id, limit=5000)})
 
     async def cancel_task(request: Request) -> Response:
         return JSONResponse({"cancelled": runner.cancel(request.path_params["task_id"])})
@@ -199,6 +201,17 @@ def create_app(
             return JSONResponse({"error": str(exc)}, status_code=502)
         return JSONResponse({"job": public(sent)})
 
+    async def dawn_view(request: Request) -> Response:
+        latest = await asyncio.to_thread(screenshots.latest) if screenshots else None
+        return JSONResponse({"latest": latest})
+
+    async def dawn_image(request: Request) -> Response:
+        # An <img> cannot send the token header, so the page puts the token in the query (as for the event stream).
+        png = await asyncio.to_thread(screenshots.read, request.path_params["name"]) if screenshots else None
+        if png is None:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        return Response(png, media_type="image/png")
+
     async def stream(request: Request) -> Response:
         after = int(request.query_params.get("after", "0") or 0)
 
@@ -228,6 +241,8 @@ def create_app(
         Route("/api/stop", press_stop, methods=["POST"]),
         Route("/api/resume", resume, methods=["POST"]),
         Route("/api/stream", stream, methods=["GET"]),
+        Route("/api/views/dawn", dawn_view, methods=["GET"]),
+        Route("/api/views/dawn/{name}", dawn_image, methods=["GET"]),
         Route("/api/dusk", dusk_status, methods=["GET"]),
         Route("/api/coding/jobs", coding_jobs, methods=["GET"]),
         Route("/api/coding/jobs/{job_id}/logs", coding_logs, methods=["GET"]),

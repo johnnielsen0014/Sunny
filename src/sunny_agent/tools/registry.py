@@ -125,7 +125,11 @@ def build_tools(
     async def snap(note: str = "") -> dict[str, Any]:
         shot = await desktop.call("screenshot", max_width)
         screenshot_dir.mkdir(parents=True, exist_ok=True)
-        (screenshot_dir / f"{datetime.now():%Y%m%d-%H%M%S-%f}.png").write_bytes(shot.png)
+        path = screenshot_dir / f"{datetime.now():%Y%m%d-%H%M%S-%f}.png"
+        # Written under another name first, so Sunny's page never shows a half-written picture.
+        partial = path.with_suffix(".part")
+        partial.write_bytes(shot.png)
+        partial.replace(path)
         caption = f"{note}Screenshot {shot.width}x{shot.height}. Coordinates for click and scroll use this image."
         return {
             "content": [

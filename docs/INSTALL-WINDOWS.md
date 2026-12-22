@@ -162,7 +162,7 @@ Start Sunny in another window. It opens `http://127.0.0.1:8080/` in the browser:
 cd $HOME\sunny; .\.venv\Scripts\python -m sunny_agent --config config.toml
 ```
 
-Test the stop: start a task, press Ctrl+Alt+Shift+Esc, and check that the page shows the red stop banner and the task is cancelled. Press **Resume after stop** to carry on. Starting both at login is set up in M3's final step.
+Test the stop: start a task, press Ctrl+Alt+Shift+Esc, and check that the page shows the red stop banner and the task is cancelled. Press **Resume** to carry on. Starting both at login is set up in M3's final step.
 
 
 ## 9. Connect Sunny to the coding worker (as sunny-op)

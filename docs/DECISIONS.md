@@ -64,3 +64,8 @@ Each decision records what was chosen and why. Dates are when the owner confirme
 
 ## ADR-017: Sunny tracks Dusk jobs itself (2026-12-22)
 **Decision:** Every coding job Sunny submits is recorded in Sunny's SQLite database and followed by a background loop using the worker API, not by Claude. Finish notices are written once (a `notified` flag survives restarts). Cancellation is reported only when Dusk confirms it, and `coding.cancel_task` is the one tool allowed during an emergency stop. Losing contact never marks a job failed or resubmits it. See `DUSK-INTEGRATION.md`.
+
+## ADR-018: Night console page with a tabbed viewer (2026-12-22)
+**Decision:** John chose the dark "Night console" design. The page has the task list, a viewer with tabs (All, Dawn, Dusk), and a column for approvals and Dusk's jobs that stays visible on every tab. Events are shown as plain-language steps; the full recorded events are one click away under **Technical details**. An approval always shows every argument, with invisible characters spelled out.
+**Dawn's picture** is the newest screenshot Sunny took for its own work, read from `C:\AI-Workspace\screenshots` through `/api/views/dawn` behind the page token. The page never triggers a capture, because it is usually open on Dawn itself and would mostly photograph the page. **Dusk's view** is the job log, not Dusk's desktop.
+**Next:** a test VM tab once the hands service exists (ADR-014), then cameras. Each camera needs its own narrow, view-only firewall exception.

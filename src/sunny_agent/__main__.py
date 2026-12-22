@@ -34,6 +34,7 @@ from .tools.browser import BrowserSession, build_browser_tools
 from .tools.files import FileTools
 from .tools.registry import SPECS, DesktopThread, build_tools
 from .mira_listener import create_mira_app
+from .views import ScreenshotView
 from .web import create_app
 
 log = logging.getLogger("sunny")
@@ -99,9 +100,8 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     if not all(c.ok for c in checks):
         print(f"WARNING: some desktop checks failed; desktop tools may not work. Details in {log_path}")
         print(summary)
-    tools = build_tools(
-        desktop, FileTools(Path(cfg.workspace)), stop, Path(cfg.workspace) / "screenshots"
-    )
+    screenshot_dir = Path(cfg.workspace) / "screenshots"
+    tools = build_tools(desktop, FileTools(Path(cfg.workspace)), stop, screenshot_dir)
     browser_cfg = cfg.raw.get("browser", {})
     browser = BrowserSession(
         Path(cfg.workspace) / "browser-profile", gate.url_denied, channel=browser_cfg.get("channel", "msedge")
@@ -118,7 +118,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     runner = TaskRunner(store, broker, stop, execute)
     if jobs is not None:
         runner.on_cancel = lambda task_id: jobs.cancel_all() if task_id is None else jobs.cancel_for_task(task_id)
-    app = create_app(store, broker, stop, runner, dusk=dusk, jobs=jobs)
+    app = create_app(store, broker, stop, runner, dusk=dusk, jobs=jobs, screenshots=ScreenshotView(screenshot_dir))
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.ui_bind, port=cfg.ui_port, log_level="warning"))
     servers = [server]
     mira = cfg.raw.get("mira_listener", {})

@@ -5,98 +5,205 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="sunny-token" content="__SUNNY_TOKEN__">
 <title>Sunny</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Ccircle cx='17' cy='17' r='16' fill='%231c363b'/%3E%3Cpath d='M6 20a11 11 0 0 1 22 0z' fill='%23ffd454'/%3E%3Cpath d='M5 23.5h24M9 27h16' stroke='%235fd3dc' stroke-width='2'/%3E%3C/svg%3E">
 <style>
-  :root { --bg:#fafaf7; --fg:#1d1d1b; --muted:#6b6b66; --line:#e2e1dc; --accent:#c98a00; --danger:#b3261e; --ok:#2e7d32;
-          --dot-green:#2e7d32; --dot-red:#c62828; --dot-amber:#b26a00; --dot-grey:#8a8984; --dot-blue:#1e66d0; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#191917; --fg:#ecebe6; --muted:#9b9a94; --line:#33332f;
-          --dot-green:#5cc062; --dot-red:#f0645a; --dot-amber:#f0b429; --dot-grey:#8f8e88; --dot-blue:#6aa5ff; } }
-  * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.45 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
-  header { position:sticky; top:0; z-index:20; background:var(--bg); display:flex; align-items:center; gap:12px; padding:12px 20px; border-bottom:1px solid var(--line); }
-  header h1 { font-size:18px; margin:0; flex:1; }
-  #stop { background:var(--danger); color:#fff; border:0; border-radius:6px; padding:10px 18px; font-weight:700; cursor:pointer; flex-shrink:0; }
-  .dusk { font:inherit; color:inherit; background:transparent; cursor:pointer; display:inline-flex; align-items:center; gap:7px; min-width:0; padding:5px 10px; border:1px solid var(--line); border-radius:999px; font-size:13px; white-space:nowrap; }
-  .dusk .txt { overflow:hidden; text-overflow:ellipsis; }
-  .dusk .dot { width:10px; height:10px; border-radius:50%; flex-shrink:0; background:var(--dot-grey); }
-  .dusk[data-tone="green"] .dot { background:var(--dot-green); }
-  .dusk[data-tone="red"] .dot { background:var(--dot-red); }
-  .dusk[data-tone="amber"] .dot { background:var(--dot-amber); }
-  .dusk[data-tone="blue"] .dot { background:var(--dot-blue); }
-  .dusk[data-tone="blue"] { border-color:var(--dot-blue); }
-  .dusk[data-tone="red"] { border-color:var(--dot-red); }
-  .dusk[data-tone="amber"] { border-color:var(--dot-amber); }
-  #resume { display:none; }
-  main { display:grid; grid-template-columns: 320px 1fr; min-height:calc(100vh - 58px); }
-  aside { border-right:1px solid var(--line); padding:12px; overflow:auto; }
-  section { padding:16px 20px; overflow:auto; }
-  button { font:inherit; border:1px solid var(--line); background:transparent; color:inherit; border-radius:6px; padding:6px 12px; cursor:pointer; }
-  textarea { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; background:transparent; color:inherit; resize:vertical; }
-  .task { padding:8px; border-radius:6px; cursor:pointer; border:1px solid transparent; }
-  .task:hover, .task.sel { border-color:var(--line); }
-  .state { font-size:12px; color:var(--muted); }
-  .banner { padding:10px 14px; border-radius:6px; margin-bottom:12px; }
-  .banner.stop { background:var(--danger); color:#fff; }
-  .approval { border:2px solid var(--accent); border-radius:8px; padding:12px; margin-bottom:12px; }
-  .approval pre, .ev pre { white-space:pre-wrap; word-break:break-word; margin:6px 0; font-size:13px; }
-  .ev { border-bottom:1px solid var(--line); padding:6px 0; }
-  .ev .k { font-size:12px; color:var(--muted); }
-  .row { display:flex; gap:8px; margin-top:8px; }
-  .approve { border-color:var(--ok); color:var(--ok); }
-  .deny { border-color:var(--danger); color:var(--danger); }
-  .job { border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:12px; }
-  .job .top { display:flex; justify-content:space-between; font-size:12px; letter-spacing:.08em; color:var(--muted); }
-  .job .badge { letter-spacing:0; font-weight:600; }
-  .job .badge.ok { color:var(--ok); } .job .badge.bad { color:var(--danger); } .job .badge.run { color:var(--dot-blue); } .job .badge.warn { color:var(--dot-amber); }
-  .job h4 { margin:6px 0; font-size:15px; }
-  .job .meta { font-size:13px; color:var(--muted); }
-  .job .failed { color:var(--danger); font-weight:700; }
-  .job pre { white-space:pre-wrap; word-break:break-word; font-size:12px; max-height:260px; overflow:auto; background:rgba(127,127,127,.08); padding:8px; border-radius:6px; }
-  .job a { color:inherit; }
-  .notice { border-width:2px; border-color:var(--dot-blue); }
-  #panel { display:none; }
-  #panel.open { display:block; }
-  @media (max-width: 640px) {
-    header { padding:10px 12px; gap:8px; }
-    main { grid-template-columns: 1fr; }
-    aside { border-right:0; border-bottom:1px solid var(--line); }
-    .dusk { font-size:12px; padding:4px 8px; }
+  :root { color-scheme:dark; --bg:#0d1b1e; --panel:#14272b; --line:#234047; --raised:#1c363b; --edge:#36595f; --sel:#21434a; --well:#091416;
+          --fg:#eaf3f3; --muted:#9db6ba; --cyan:#5fd3dc; --sun:#ffd454; --sun-ink:#231c00; --red:#e5372c; --red-text:#ff9f97; --ok:#8fdcae; --grey:#6b868b; }
+  * { box-sizing:border-box; min-width:0; }
+  [hidden] { display:none !important; }
+  body { margin:0; height:100dvh; display:flex; flex-direction:column; gap:14px; padding:16px; background:var(--bg); color:var(--fg);
+         font:15px/1.45 "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  button, textarea { font:inherit; color:inherit; }
+  button { min-height:44px; padding:0 18px; border:1px solid var(--edge); border-radius:9px; background:var(--raised); font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--cyan); }
+  button:disabled { opacity:.6; cursor:default; }
+  :focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
+  h1, h2, h3, p { margin:0; }
+  h2 { font-size:16px; font-weight:600; }
+  a { color:#7fe0e6; }
+  .mono { font-family:"IBM Plex Mono", "Cascadia Mono", Consolas, monospace; font-size:13px; line-height:1.6; }
+  .muted { color:var(--muted); font-size:14px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; }
+  .danger { color:var(--red-text); }
+  .dot { width:10px; height:10px; border-radius:50%; flex:none; background:var(--grey); }
+  [data-tone="green"] > .dot, [data-tone="blue"] > .dot { background:var(--cyan); }
+  [data-tone="red"] > .dot { background:var(--red); }
+  [data-tone="amber"] > .dot { background:var(--sun); }
+  [data-tone="open"] > .dot { background:none; border:2px solid var(--muted); }
+
+  header { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+  header h1 { flex:1; font-size:21px; font-weight:700; }
+  .machine { display:flex; align-items:center; gap:9px; min-height:46px; padding:0 15px; font-weight:400; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+  .machine b { font-weight:600; }
+  .machine[data-tone="red"] { border-color:var(--red); }
+  .machine[data-tone="amber"] { border-color:var(--sun); }
+  #stop { min-height:46px; padding:0 28px; border:0; border-radius:12px; background:var(--red); color:#fff; font-weight:700; }
+  #stop:hover { background:#c92a20; }
+  .banner { display:flex; flex-wrap:wrap; align-items:center; gap:14px; padding:12px 16px; border-radius:12px; background:var(--red); color:#fff; font-weight:600; }
+  .banner button { background:#fff; color:#7d1610; border:0; }
+  #banners { display:grid; gap:10px; }
+  #banners:not(:has(> :not([hidden]))) { display:none; }
+
+  main { flex:1; min-height:0; display:grid; grid-template-columns:250px minmax(0,1fr) 340px; gap:14px; }
+  nav { display:flex; flex-direction:column; padding:14px 10px; min-height:0; }
+  nav h2 { padding:4px 14px 8px; }
+  #tasks { overflow:auto; }
+  .task { display:grid; grid-template-columns:10px minmax(0,1fr); gap:12px; align-items:start; width:100%; padding:12px 14px; border:0; background:none; text-align:left; font-weight:400; }
+  .task .dot { margin-top:6px; }
+  .task b { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; font-weight:600; overflow-wrap:anywhere; }
+  .task:hover { background:#19333a; }
+  .task[aria-current="true"] { background:var(--sel); }
+  .task[data-tone="amber"] .muted { color:var(--sun); }
+
+  #viewer { display:flex; flex-direction:column; min-height:0; }
+  .tabs { display:flex; align-items:center; gap:4px; padding:0 10px; border-bottom:1px solid var(--line); flex:none; }
+  .tab { display:inline-flex; align-items:center; gap:8px; min-height:50px; padding:0 13px; border:0; border-bottom:3px solid transparent; border-radius:0; background:none; color:#b4c9cc; }
+  .tab:hover { color:#fff; }
+  .tab[aria-pressed="true"] { color:#fff; border-bottom-color:var(--cyan); }
+  .tabs .gap { flex:1; }
+  #waiting { display:none; background:var(--sun); color:var(--sun-ink); border:0; min-height:36px; }
+  #viewer:fullscreen { background:var(--bg); border:0; border-radius:0; }
+  #viewer:fullscreen #waiting:not([hidden]) { display:block; }
+  #viewer:fullscreen #lower { display:none; }
+  #viewer:fullscreen #stage { flex:1; min-height:0; }
+  #stage { flex:0 0 min(56%, 620px); min-height:200px; padding:14px 14px 0; display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+  #stage.all { grid-template-columns:repeat(2, minmax(0,1fr)); }
+  .view { display:flex; flex-direction:column; gap:8px; min-height:0; }
+  .screen { flex:1; min-height:0; position:relative; overflow:hidden; border-radius:8px; background:var(--well); }
+  .screen img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+  .screen pre { position:absolute; inset:0; margin:0; padding:14px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; color:#c3d8da; }
+  .screen .empty { position:absolute; inset:0; display:grid; place-content:center; padding:24px; text-align:center; color:var(--muted); }
+  .cap { display:flex; justify-content:space-between; gap:12px; }
+  .cap b { font-weight:600; }
+  .cap .muted { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #lower { flex:1; min-height:0; overflow:auto; padding:14px; }
+  .head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 14px; margin-bottom:8px; }
+  .head > :first-child { flex:1 1 240px; }
+  .head h2 { overflow-wrap:anywhere; }
+  .step { display:grid; grid-template-columns:68px 10px minmax(0,1fr); gap:12px; padding:6px 0; }
+  .step .dot { margin-top:6px; }
+  .step .what { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .step.strong .what { font-weight:600; }
+  .raw { padding:8px 0; border-top:1px solid var(--line); }
+  .raw pre { margin:4px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+
+  aside { display:flex; flex-direction:column; gap:14px; overflow:auto; min-height:0; }
+  #approvals, #jobs, #joblist { display:grid; gap:14px; }
+  #approvals:empty, #jobs:empty { display:none; }
+  .approval { background:var(--sun); color:var(--sun-ink); border-radius:12px; padding:20px; }
+  .approval h2 { margin:4px 0 8px; font-size:27px; line-height:1.12; font-weight:700; letter-spacing:-.01em; overflow-wrap:anywhere; }
+  .approval .kind { font-weight:600; }
+  .approval dl { margin:10px 0 0; padding:10px 12px; max-height:180px; overflow:auto; background:#ffe59a; border-radius:8px; }
+  .approval dt { font-weight:500; }
+  .approval dd { margin:0 0 8px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .approval dd:last-child { margin-bottom:0; }
+  .approval ul { margin:0; padding:0; list-style:none; }
+  .approval .row { margin-top:16px; }
+  .approval button { flex:1; background:none; border:2px solid var(--sun-ink); }
+  .approval .approve { background:var(--sun-ink); color:#fff; }
+  .approval :focus-visible { outline-color:var(--sun-ink); }
+  .job { display:grid; gap:10px; padding:18px; }
+  .job.notice { border-color:var(--cyan); }
+  .job .top { display:flex; justify-content:space-between; gap:12px; font-weight:600; }
+  .job .title { overflow-wrap:anywhere; }
+  .badge { color:var(--cyan); } .badge.ok { color:var(--ok); } .badge.bad { color:var(--red-text); } .badge.warn { color:var(--sun); }
+  .job .failed { color:var(--red-text); font-weight:700; }
+  .job pre { margin:0; padding:12px; max-height:220px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--well); border-radius:8px; color:#c3d8da; }
+  .job .tail { white-space:pre; overflow:hidden; }
+  .job .row button { flex:1; }
+
+  form { display:flex; align-items:flex-end; gap:10px; padding:8px; border-color:var(--edge); }
+  form:focus-within { border-color:var(--cyan); }
+  #prompt { flex:1; border:0; outline:0; background:none; resize:none; min-height:44px; max-height:180px; padding:9px 14px; font-size:17px; }
+  #prompt::placeholder { color:var(--muted); }
+  #send { border:0; background:var(--cyan); color:#06282c; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+
+  @media (max-width:1100px) { main { grid-template-columns:220px minmax(0,1fr) 300px; } }
+  @media (max-width:900px) {
+    body { height:auto; min-height:100dvh; padding:12px; }
+    header { position:sticky; top:0; z-index:5; margin:-12px -12px 0; padding:10px 12px; background:var(--bg); }
+    main { display:flex; flex-direction:column; }
+    aside { display:contents; }
+    #approvals { order:-2; }
+    nav { max-height:300px; }
+    #stage { flex:none; height:300px; }
+    #stage.all { grid-template-columns:minmax(0,1fr); height:560px; }
+    #lower { overflow:visible; }
+  }
+  @media (max-width:560px) {
+    header h1 { flex:1 0 40%; }
+    .machine { order:3; flex:1 1 45%; min-height:44px; padding:0 10px; font-size:14px; white-space:nowrap; }
+    .machine .txt { overflow:hidden; text-overflow:ellipsis; }
+    .tab { padding:0 9px; }
   }
 </style>
 </head>
 <body>
 <header>
+  <svg aria-hidden="true" width="34" height="34" viewBox="0 0 34 34"><circle cx="17" cy="17" r="16" fill="#1c363b"/><path d="M6 20a11 11 0 0 1 22 0z" fill="#ffd454"/><path d="M5 23.5h24M9 27h16" stroke="#5fd3dc" stroke-width="2" stroke-linecap="round"/></svg>
   <h1>Sunny</h1>
-  <button id="dusk" class="dusk" type="button" data-tone="grey" aria-controls="panel" aria-expanded="false" title="Checking whether the coding worker on Dusk is available">
-    <span class="dot" aria-hidden="true"></span><span class="txt" role="status" aria-live="polite">Dusk · Checking</span>
-  </button>
-  <button id="resume" type="button">Resume after stop</button>
+  <div id="dawn" class="machine" data-tone="grey"><span class="dot" aria-hidden="true"></span><b>Dawn</b><span class="txt muted" role="status">Connecting</span></div>
+  <button id="dusk" class="machine" type="button" data-tone="grey" title="Checking whether the coding worker on Dusk is available"><span class="dot" aria-hidden="true"></span><b>Dusk</b><span class="txt muted" role="status">Checking</span></button>
   <button id="stop" type="button">STOP</button>
 </header>
+<div id="banners"><div id="stopped" class="banner" role="alert" hidden><span>Emergency stop is active. Nothing will run until you press Resume.</span><button id="resume" type="button">Resume</button></div></div>
 <main>
-  <aside>
-    <textarea id="prompt" rows="4" placeholder="What should Sunny do?"></textarea>
-    <div class="row"><button id="send" type="button">Start task</button></div>
-    <h3>Tasks</h3>
+  <nav class="panel" aria-label="Tasks">
+    <h2>Tasks</h2>
     <div id="tasks"></div>
-  </aside>
-  <section>
-    <div id="banners"></div>
-    <div id="notices"></div>
-    <div id="panel" aria-label="Dusk coding jobs"><h3>Dusk coding jobs</h3><div id="paneljobs"></div></div>
-    <div id="approvals"></div>
-    <div id="detail"><p class="state">Pick a task to see its steps.</p></div>
+  </nav>
+  <section id="viewer" class="panel" aria-label="Viewer">
+    <div class="tabs">
+      <span id="tabs"></span>
+      <span class="gap"></span>
+      <button id="waiting" type="button" hidden>Sunny needs you</button>
+      <button id="full" class="tab" type="button" aria-label="Full screen"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 6V2h4M11 2h4v4M15 11v4h-4M6 15H2v-4"/></svg></button>
+    </div>
+    <div id="stage">
+      <div class="view" id="view-dawn">
+        <div class="screen"><img id="shot" alt="The last screenshot Sunny took on Dawn" hidden><div class="empty" id="shotempty">No picture yet. One appears here when Sunny looks at the screen.</div></div>
+        <div class="cap"><b>Dawn</b><span class="muted" id="shotcap"></span></div>
+      </div>
+      <div class="view" id="view-dusk" hidden>
+        <div class="screen"><pre id="log" class="mono" tabindex="0" aria-label="Dusk job log" hidden></pre><div class="empty" id="logempty">No coding jobs yet. Ask Sunny for coding work and it goes to Dusk.</div></div>
+        <div class="cap"><b>Dusk</b><span class="muted" id="logcap"></span></div>
+      </div>
+    </div>
+    <div id="lower">
+      <div id="detail"><p class="muted">Pick a task to see its steps.</p></div>
+      <div id="joblist" hidden></div>
+    </div>
   </section>
+  <aside>
+    <div id="approvals" role="region" aria-label="Approvals" aria-live="polite"></div>
+    <div id="jobs"></div>
+  </aside>
 </main>
+<form id="compose" class="panel">
+  <label class="sr" for="prompt">What should Sunny do?</label>
+  <textarea id="prompt" rows="1" placeholder="What should Sunny do?" title="Enter starts the task. Shift+Enter adds a line."></textarea>
+  <button id="send" type="submit">Start task</button>
+</form>
 <script>
 "use strict";
 const TOKEN = document.querySelector('meta[name="sunny-token"]').content;
-let selected = null;
+const $ = id => document.getElementById(id);
+const enc = encodeURIComponent;
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = String(text);
   return e;
+}
+
+function button(label, cls, onClick) {
+  const b = el("button", cls, label);
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  return b;
 }
 
 async function api(path, method = "GET", body) {
@@ -109,102 +216,333 @@ async function api(path, method = "GET", body) {
 }
 
 function showError(msg) {
-  const b = document.getElementById("banners");
-  const d = el("div", "banner stop", msg);
-  b.appendChild(d);
+  const d = el("div", "banner", msg);
+  d.setAttribute("role", "alert");
+  $("banners").appendChild(d);
   setTimeout(() => d.remove(), 8000);
+}
+const post = (path, body) => api(path, "POST", body).catch(e => showError(e.message));
+
+function when(iso) {
+  const d = new Date(iso);
+  if (!iso || isNaN(d)) return iso || "";
+  const today = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString([], today ? { timeStyle: "short" } : { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+}
+
+// -- viewer ---------------------------------------------------------------------------------
+// A new source (a VM, a camera) needs a tab here and a #view-<id> element in the stage.
+const VIEWS = [["dawn", "Dawn"], ["dusk", "Dusk"]];
+let view = "dawn";
+let lower = "task";  // what sits under the picture: the task's steps, or the list of Dusk jobs
+
+function show(id) {
+  view = id;
+  for (const b of $("tabs").children) b.setAttribute("aria-pressed", String(b.dataset.view === id));
+  for (const [v] of VIEWS) $("view-" + v).hidden = id !== "all" && id !== v;
+  $("stage").classList.toggle("all", id === "all");
+  refreshShot().catch(() => {});
+  refreshLog().catch(() => {});
+}
+function showLower(which) {
+  lower = which;
+  $("detail").hidden = which !== "task";
+  $("joblist").hidden = which !== "jobs";
+}
+for (const [id, label] of [["all", "All"], ...VIEWS]) {
+  const b = button(label, "tab", () => show(id));
+  b.dataset.view = id;
+  if (id !== "all") b.prepend(el("span", "dot"));
+  $("tabs").appendChild(b);
+}
+$("full").addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else $("viewer").requestFullscreen().catch(() => showError("This browser did not allow full screen."));
+});
+$("waiting").addEventListener("click", () => document.exitFullscreen());
+
+// The header and the tab show the same state for a machine.
+function setMachine(id, tone, text) {
+  $(id).dataset.tone = tone;
+  $(id).querySelector(".txt").textContent = text;
+  $("tabs").querySelector('[data-view="' + id + '"]').dataset.tone = tone;
+}
+
+let shotName = null;
+async function refreshShot() {
+  if (view === "dusk") return;
+  const { latest } = await api("/api/views/dawn");
+  if (!latest) {
+    shotName = null; $("shot").hidden = true; $("shotempty").hidden = false; $("shotcap").textContent = "";
+    return;
+  }
+  $("shotcap").textContent = "Captured " + when(latest.at);
+  if (latest.name === shotName) return;
+  shotName = latest.name;
+  $("shot").src = "/api/views/dawn/" + enc(latest.name) + "?token=" + enc(TOKEN);
+  $("shot").hidden = false; $("shotempty").hidden = true;
+}
+
+// -- tasks ----------------------------------------------------------------------------------
+const TASK_FINAL = ["completed", "failed", "cancelled"];
+const TASK_TEXT = { queued: ["Queued", "open"], running: ["Running", "blue"], awaiting_approval: ["Needs approval", "amber"],
+  usage_limit_reached: ["Paused at the usage limit", "amber"], completed: ["Done", "grey"], failed: ["Failed", "red"], cancelled: ["Cancelled", "grey"] };
+let selected = null;
+let raw = false;
+let live = { pending: [], stopped: false, running: [] };
+
+function taskState(t) {
+  if (live.pending.some(a => a.task_id === t.id)) return TASK_TEXT.awaiting_approval;
+  return TASK_TEXT[t.state] || [t.state, "grey"];
+}
+
+function pick(id) {
+  selected = id;
+  showLower("task");
+  refreshTasks().catch(() => {});
+  refreshDetail(true).catch(e => showError(e.message));
 }
 
 async function refreshTasks() {
   const { tasks } = await api("/api/tasks");
-  const box = document.getElementById("tasks");
+  if (!selected && tasks.length) {
+    selected = (tasks.find(t => t.state === "running") || tasks[0]).id;
+    refreshDetail(true).catch(() => {});
+  }
+  const box = $("tasks");
+  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.id : null;
   box.replaceChildren();
+  if (!tasks.length) box.appendChild(el("p", "muted", "No tasks yet.")).style.padding = "0 14px";
   for (const t of tasks) {
-    const d = el("div", "task" + (t.id === selected ? " sel" : ""));
-    d.appendChild(el("div", "", t.title));
-    d.appendChild(el("div", "state", t.state + (t.origin === "mira" ? " · from Mira" : "")));
-    d.addEventListener("click", () => { selected = t.id; refreshTasks(); refreshDetail(); });
-    box.appendChild(d);
+    const [label, tone] = taskState(t);
+    const b = button("", "task", () => pick(t.id));
+    b.dataset.id = t.id; b.dataset.tone = tone;
+    b.setAttribute("aria-current", String(t.id === selected));
+    const text = el("span");
+    text.append(el("b", "", t.title), el("span", "muted", label + (t.origin === "mira" ? ", asked by Mira" : "")));
+    b.append(el("span", "dot"), text);
+    box.appendChild(b);
+    if (t.id === focused) b.focus();
   }
 }
 
-async function refreshDetail() {
+// Plain-language steps. Anything left out here is still in the technical details.
+function count(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
+function host(url) { try { return new URL(url).host || url; } catch { return url; } }
+const ACTIONS = {
+  "desktop.screenshot": () => "Looking at the screen",
+  "desktop.click": a => a.double ? "Double-clicking on the screen" : "Clicking on the screen",
+  "desktop.type": a => "Typing " + count(String(a.text ?? "").length, "character"),
+  "desktop.key": a => "Pressing " + (a.keys || []).join(" + "),
+  "desktop.scroll": () => "Scrolling",
+  "window.list": () => "Checking which windows are open",
+  "window.focus": () => "Bringing a window to the front",
+  "ui.find": a => "Looking for " + (a.name ? "“" + a.name + "”" : "controls") + " in a window",
+  "ui.invoke": () => "Pressing a control",
+  "app.launch": a => "Starting " + a.program,
+  "fs.list": a => "Listing " + a.path,
+  "fs.read": a => "Reading " + a.path,
+  "fs.write": a => (a.overwrite ? "Replacing " : "Writing ") + a.path,
+  "fs.delete": a => "Deleting " + count((a.paths || []).length, "item"),
+  "browser.navigate": a => "Opening " + host(a.url),
+  "browser.snapshot": () => "Reading the web page",
+  "browser.screenshot": () => "Looking at the web page",
+  "browser.back": () => "Going back a page",
+  "browser.click": () => "Clicking on the web page",
+  "browser.type": () => "Typing on the web page",
+  "coding.submit_task": () => "Sending coding work to Dusk",
+  "coding.get_status": () => "Checking a job on Dusk",
+  "coding.get_result": () => "Getting a job's result from Dusk",
+  "coding.get_logs": () => "Reading a job's log on Dusk",
+  "coding.list_tasks": () => "Listing the jobs on Dusk",
+  "coding.cancel_task": () => "Asking Dusk to cancel a job",
+};
+function toolName(sdk) { return String(sdk || "").replace(/^mcp__sunny__/, "").replace("_", "."); }
+function action(tool, args) {
+  try { if (ACTIONS[tool]) return ACTIONS[tool](args || {}); } catch { /* fall through to the plain name */ }
+  return "Using " + tool;
+}
+const APPROVAL_TEXT = { approved: ["You approved it", "blue"], denied_by_owner: ["You denied it", "red"],
+  denied_by_timeout: ["No answer in time, so it was not done", "red"], denied_by_stop: ["Emergency stop, so it was not done", "red"] };
+
+function step(e) {
+  let d = {};
+  try { d = JSON.parse(e.data) || {}; } catch { /* no data */ }
+  switch (e.kind) {
+    case "prompt": return ["You asked: " + d.text, "blue"];
+    case "assistant_text": return [d.text, "blue"];
+    case "tool_use": return [action(toolName(e.tool), d.input), "blue"];
+    case "tool_denied": return ["Blocked: " + d.reason, "red"];
+    case "approval_requested": return ["Paused to ask you: " + d.reason, "amber", true];
+    case "approval":
+      if (d.decision === "denied_by_policy") return ["Blocked by Sunny's rules: " + d.reason, "red"];
+      return APPROVAL_TEXT[d.decision] || [d.decision, "red"];
+    case "coding_job": return [d.already_sent ? "Dusk already has this job" : "Sent to Dusk: " + d.title, "blue"];
+    case "coding_not_sent": return ["Could not reach Dusk: " + d.reason, "red"];
+    case "coding_notice": return [d.text, "blue"];
+    case "auth_refused": return ["Stopped by the login check: " + d.reason, "red", true];
+    case "state":
+      if (d.to === "completed") return ["Done", "grey", true];
+      if (d.to === "failed") return ["Failed" + (d.detail ? ": " + d.detail : ""), "red", true];
+      if (d.to === "cancelled") return ["Cancelled" + (d.detail ? ": " + d.detail : ""), "grey", true];
+      if (d.to === "usage_limit_reached") return [d.detail || "Plan usage limit reached", "amber", true];
+      if (d.from === "usage_limit_reached") return ["Carrying on", "blue"];
+  }
+  return null;
+}
+
+const MAX_STEPS = 300;
+async function refreshDetail(jump) {
   if (!selected) return;
-  const { task, events } = await api("/api/tasks/" + encodeURIComponent(selected));
-  const box = document.getElementById("detail");
+  const id = selected;
+  const { task, events } = await api("/api/tasks/" + enc(id));
+  if (id !== selected) return;
+  const scroller = $("lower");
+  const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  const box = $("detail");
   box.replaceChildren();
-  box.appendChild(el("h2", "", task.title));
-  box.appendChild(el("div", "state", task.state + (task.detail ? " — " + task.detail : "")));
+
+  const head = el("div", "head");
+  const name = el("div");
+  name.append(el("h2", "", task.title), el("span", "muted", taskState(task)[0] + (task.detail ? ": " + task.detail : "")));
   const row = el("div", "row");
-  if (!["completed", "failed", "cancelled"].includes(task.state)) {
-    const c = el("button", "deny", "Cancel task");
-    c.addEventListener("click", () => api("/api/tasks/" + encodeURIComponent(task.id) + "/cancel", "POST").catch(e => showError(e.message)));
-    row.appendChild(c);
+  row.appendChild(button(raw ? "Hide technical details" : "Technical details", "", () => { raw = !raw; refreshDetail(true).catch(() => {}); }));
+  if (task.state === "usage_limit_reached") row.appendChild(button("Continue", "", () => post("/api/tasks/" + enc(id) + "/continue")));
+  if (!TASK_FINAL.includes(task.state)) row.appendChild(button("Cancel task", "danger", () => post("/api/tasks/" + enc(id) + "/cancel")));
+  head.append(name, row);
+  box.appendChild(head);
+
+  const items = raw ? events : events.map(e => [e, step(e)]).filter(([, s]) => s);
+  if (items.length > MAX_STEPS) box.appendChild(el("p", "muted", "Showing the last " + MAX_STEPS + " of " + items.length + "."));
+  for (const item of items.slice(-MAX_STEPS)) {
+    if (raw) {
+      const d = el("div", "raw");
+      d.appendChild(el("div", "muted", item.at + " · " + item.kind + (item.tool ? " · " + item.tool : "")));
+      if (item.data) d.appendChild(el("pre", "mono", item.data));
+      box.appendChild(d);
+    } else {
+      const [e, [text, tone, strong]] = item;
+      const d = el("div", "step" + (strong ? " strong" : ""));
+      d.dataset.tone = tone;
+      const t = el("span", "muted", new Date(e.at).toLocaleTimeString([], { timeStyle: "short" }));
+      t.title = when(e.at);
+      d.append(t, el("span", "dot"), el("span", "what", text));
+      box.appendChild(d);
+    }
   }
-  if (task.state === "usage_limit_reached") {
-    const g = el("button", "approve", "Continue");
-    g.addEventListener("click", () => api("/api/tasks/" + encodeURIComponent(task.id) + "/continue", "POST").catch(e => showError(e.message)));
-    row.appendChild(g);
+  if (jump || atEnd) scroller.scrollTop = scroller.scrollHeight;
+}
+
+// -- approvals and Dawn's state --------------------------------------------------------------
+// Invisible and direction-changing characters are spelled out, so what you approve is what you see.
+function visible(s, keepLines) {
+  return String(s).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
+    c => keepLines && c === "\n" ? c : "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+function approvalTitle(a) {
+  const x = a.args || {};
+  switch (a.tool) {
+    case "fs.delete": return "Delete " + count((x.paths || []).length, "item");
+    case "fs.write": return x.overwrite ? "Replace a file" : "Write a file";
+    case "fs.read": return "Read a file";
+    case "fs.list": return "List a folder";
+    case "app.launch": return "Start " + visible(x.program);
+    case "browser.navigate": return "Open " + visible(host(x.url));
   }
-  box.appendChild(row);
-  const tj = el("div", ""); tj.id = "taskjobs"; box.appendChild(tj);
-  renderJobs();
-  for (const e of events) {
-    const d = el("div", "ev");
-    d.appendChild(el("div", "k", e.at + " · " + e.kind + (e.tool ? " · " + e.tool : "")));
-    if (e.data) d.appendChild(el("pre", "", e.data));
-    box.appendChild(d);
+  return a.tool;
+}
+function approvalCard(a) {
+  const d = el("div", "approval");
+  d.dataset.id = a.id;
+  d.append(el("div", "kind", "Approval needed" + (a.origin === "mira" ? ", asked by Mira" : "")), el("h2", "", approvalTitle(a)), el("div", "", visible(a.reason)));
+  const dl = el("dl", "mono");
+  dl.tabIndex = 0;
+  dl.append(el("dt", "", "tool"), el("dd", "", a.tool));
+  for (const [k, v] of Object.entries(a.args || {})) {
+    dl.appendChild(el("dt", "", visible(k)));
+    const dd = el("dd");
+    if (Array.isArray(v)) {
+      const ul = el("ul");
+      for (const x of v) ul.appendChild(el("li", "", visible(typeof x === "string" ? x : JSON.stringify(x))));
+      dd.appendChild(ul);
+    } else dd.textContent = visible(typeof v === "string" ? v : JSON.stringify(v), true);
+    dl.appendChild(dd);
   }
+  d.appendChild(dl);
+  const answer = approve => {
+    row.querySelectorAll("button").forEach(b => { b.disabled = true; });
+    api("/api/approvals/" + enc(a.id), "POST", { approve }).catch(e => {
+      row.querySelectorAll("button").forEach(b => { b.disabled = false; });
+      showError(e.message);
+    });
+  };
+  const row = el("div", "row");
+  row.append(button("Approve once", "approve", () => answer(true)), button("Deny", "deny", () => answer(false)));
+  d.appendChild(row);
+  return d;
+}
+
+function renderDawn(connected) {
+  const [tone, text] = !connected ? ["grey", "Not connected"] : live.stopped ? ["red", "Stopped"]
+    : live.pending.length ? ["amber", "Waiting for you"] : live.running.length ? ["blue", "Working"] : ["green", "Ready"];
+  setMachine("dawn", tone, text);
 }
 
 function renderState(state) {
-  document.getElementById("resume").style.display = state.stopped ? "inline-block" : "none";
-  const banners = document.getElementById("banners");
-  banners.querySelectorAll(".stopped").forEach(n => n.remove());
-  if (state.stopped) banners.prepend(el("div", "banner stop stopped", "Emergency stop is active. Nothing will run until you press Resume."));
-  const box = document.getElementById("approvals");
-  box.replaceChildren();
-  for (const a of state.pending) {
-    const d = el("div", "approval");
-    d.appendChild(el("strong", "", "Approval needed: " + a.tool + (a.origin === "mira" ? " (asked by Mira)" : "")));
-    d.appendChild(el("div", "", a.reason));
-    d.appendChild(el("pre", "", JSON.stringify(a.args, null, 2)));
-    const row = el("div", "row");
-    const yes = el("button", "approve", "Approve once");
-    const no = el("button", "deny", "Deny");
-    yes.addEventListener("click", () => api("/api/approvals/" + encodeURIComponent(a.id), "POST", { approve: true }).catch(e => showError(e.message)));
-    no.addEventListener("click", () => api("/api/approvals/" + encodeURIComponent(a.id), "POST", { approve: false }).catch(e => showError(e.message)));
-    row.append(yes, no);
-    d.appendChild(row);
-    box.appendChild(d);
-  }
+  live = state;
+  $("stopped").hidden = !state.stopped;
+  $("waiting").hidden = !state.pending.length;
+  document.title = (state.pending.length ? "(" + state.pending.length + ") " : "") + "Sunny";
+  // Cards that are still pending stay in place, so a button never moves under the mouse.
+  const box = $("approvals");
+  const ids = state.pending.map(a => a.id);
+  for (const c of [...box.children]) if (!ids.includes(c.dataset.id)) c.remove();
+  const shown = [...box.children].map(c => c.dataset.id);
+  for (const a of state.pending) if (!shown.includes(a.id)) box.appendChild(approvalCard(a));
+  renderDawn(true);
+  refreshTasks().catch(() => {});
+  refreshDetail().catch(() => {});
 }
 
-document.getElementById("send").addEventListener("click", async () => {
-  const p = document.getElementById("prompt");
-  const text = p.value.trim();
-  if (!text) return;
+$("stop").addEventListener("click", () => post("/api/stop"));
+$("resume").addEventListener("click", () => post("/api/resume"));
+
+const prompt = $("prompt");
+function fit() { prompt.style.height = "auto"; prompt.style.height = prompt.scrollHeight + "px"; }
+prompt.addEventListener("input", fit);
+prompt.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("compose").requestSubmit(); }
+});
+let sending = false;
+$("compose").addEventListener("submit", async e => {
+  e.preventDefault();
+  const text = prompt.value.trim();
+  if (!text || sending) return;
+  sending = true; $("send").disabled = true;
   try {
     const { id } = await api("/api/tasks", "POST", { prompt: text });
-    p.value = ""; selected = id; refreshTasks(); refreshDetail();
-  } catch (e) { showError(e.message); }
+    prompt.value = ""; fit(); pick(id);
+  } catch (err) { showError(err.message); }
+  finally { sending = false; $("send").disabled = false; }
 });
-document.getElementById("stop").addEventListener("click", () => api("/api/stop", "POST").catch(e => showError(e.message)));
-document.getElementById("resume").addEventListener("click", () => api("/api/resume", "POST").catch(e => showError(e.message)));
 
-let lastPending = "";
-const es = new EventSource("/api/stream?token=" + encodeURIComponent(TOKEN));
+let lastState = "";
+const es = new EventSource("/api/stream?token=" + enc(TOKEN));
 es.addEventListener("state", ev => {
-  const state = JSON.parse(ev.data);
-  const key = JSON.stringify(state);
-  if (key !== lastPending) { lastPending = key; renderState(state); }
+  if (ev.data !== lastState) { lastState = ev.data; renderState(JSON.parse(ev.data)); }
 });
+es.onerror = () => { lastState = ""; renderDawn(false); };
 let pendingRefresh = null;
 es.onmessage = () => {
   if (pendingRefresh) return;
-  pendingRefresh = setTimeout(() => { pendingRefresh = null; refreshTasks().catch(() => {}); refreshDetail().catch(() => {}); refreshJobs().catch(() => {}); }, 300);
+  pendingRefresh = setTimeout(() => {
+    pendingRefresh = null;
+    for (const f of [refreshTasks, refreshDetail, refreshJobs, refreshShot]) f().catch(() => {});
+  }, 300);
 };
-// Dusk worker status. The page only asks Sunny; Sunny checks Dusk with its own token.
+
+// -- Dusk -----------------------------------------------------------------------------------
+// The page only asks Sunny; Sunny checks Dusk with its own token.
 const DUSK = {
   checking:       ["grey",  "Checking",          "Checking whether the coding worker on Dusk is available."],
   online:         ["green", "Online",            "Dusk answered an authenticated health check. This does not check Claude usage limits or GitHub access."],
@@ -224,13 +562,11 @@ function renderDusk(status, info) {
   if (status === "online" && info.attention) key = "attention";
   else if (status === "online" && info.running > 0) {
     key = "working";
-    if (info.queued > 0) extra = " · " + info.queued + " queued";
+    if (info.queued > 0) extra = ", " + info.queued + " queued";
   }
   const [tone, label, help] = DUSK[key] || DUSK.unknown;
-  const box = document.getElementById("dusk");
-  box.dataset.tone = tone;
-  box.title = help + " Click to see coding jobs.";
-  box.querySelector(".txt").textContent = "Dusk · " + label + extra;
+  setMachine("dusk", tone, label + extra);
+  $("dusk").title = help + " Click to see coding jobs.";
 }
 let duskBusy = false;
 async function checkDusk(fresh) {
@@ -245,110 +581,96 @@ async function checkDusk(fresh) {
     duskBusy = false;
   }
 }
-setInterval(() => { if (!document.hidden) { checkDusk(false); refreshJobs().catch(() => {}); } }, 10000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) checkDusk(true); });
-checkDusk(true);
 
-// Dusk coding jobs: cards in the task, the panel behind the header indicator, and finish notices.
-const STATE_TEXT = { queued: ["Queued", "run"], running: ["Running", "run"], completed: ["Completed", "ok"],
+const STATE_TEXT = { queued: ["Queued", ""], running: ["Running", ""], completed: ["Completed", "ok"],
   failed: ["Failed", "bad"], cancelled: ["Cancelled", "warn"], usage_limit_reached: ["Usage limit reached", "warn"],
   not_sent: ["Not sent", "bad"] };
 const FINAL = ["completed", "failed", "cancelled", "usage_limit_reached"];
 let jobsCache = [];
+let chosenJob = null;  // the job whose log the viewer shows, when you picked one
 
-function localTime(iso) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return isNaN(d) ? iso : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+function logJob() {
+  const sent = jobsCache.filter(j => j.state !== "not_sent");
+  return sent.find(j => j.job_id === chosenJob) || sent.find(j => j.state === "running") || sent.find(j => j.state === "queued") || sent[0] || null;
 }
+function openJobs(jobId) {
+  chosenJob = jobId || null;
+  showLower("jobs");
+  show("dusk");
+}
+$("dusk").addEventListener("click", () => { openJobs(); refreshJobs().catch(() => {}); });
 
-function jobCard(j, asNotice) {
-  const d = el("div", "job" + (asNotice ? " notice" : ""));
+function jobCard(j, asNotice, tail) {
+  const d = el("div", "job panel" + (asNotice ? " notice" : ""));
   const top = el("div", "top");
-  top.appendChild(el("span", "", "DUSK"));
   let [label, cls] = STATE_TEXT[j.state] || [j.state, ""];
-  if (j.state === "completed" && j.tests === "failed") { label = "Completed · tests failed"; cls = "bad"; }
-  top.appendChild(el("span", "badge " + cls, (cls === "ok" ? "✓ " : "● ") + label));
+  if (j.state === "completed" && j.tests === "failed") { label = "Completed, tests failed"; cls = "bad"; }
+  top.append(el("h2", "", "Dusk coding job"), el("span", "badge " + cls, label));
   d.appendChild(top);
-  d.appendChild(el("h4", "", j.title));
-  d.appendChild(el("div", "meta", "Repository: " + (j.repo || "").split("/").pop() + " · Job " + j.job_id));
-  d.appendChild(el("div", "meta", "Started: " + localTime(j.submitted_at) + (j.finished_at ? " · Finished: " + localTime(j.finished_at) : "")));
-  if (j.detail) d.appendChild(el("div", "meta", "Dusk: " + j.detail));
-  if (FINAL.includes(j.state) && j.state === "completed") {
-    if (j.tests === "failed") d.appendChild(el("div", "failed", "Tests: FAILED"));
-    else d.appendChild(el("div", "", "Tests: " + (j.tests === "passed" ? "Passed" : "Not run")));
-    if (j.no_changes) d.appendChild(el("div", "", "No files were changed, so no pull request was opened."));
+  const about = el("div");
+  about.append(el("div", "title", j.title),
+    el("div", "muted", "Repository " + (j.repo || "").split("/").pop() + ", job " + j.job_id),
+    el("div", "muted", "Started " + when(j.submitted_at) + (j.finished_at ? ", finished " + when(j.finished_at) : "")));
+  if (j.detail) about.appendChild(el("div", "muted", "Dusk: " + j.detail));
+  if (j.state === "completed") {
+    if (j.tests === "failed") about.appendChild(el("div", "failed", "Tests: FAILED"));
+    else about.appendChild(el("div", "", "Tests: " + (j.tests === "passed" ? "Passed" : "Not run")));
+    if (j.no_changes) about.appendChild(el("div", "", "No files were changed, so no pull request was opened."));
   }
   if (j.pr_url) {
-    const p = el("div", "");
-    p.appendChild(document.createTextNode("Draft PR: "));
+    const p = el("div", "", "Draft PR: ");
     const a = el("a", "", "#" + j.pr_url.split("/").pop());
     a.href = j.pr_url; a.target = "_blank"; a.rel = "noopener noreferrer";
     p.appendChild(a);
-    d.appendChild(p);
+    about.appendChild(p);
+    if (j.state === "completed") about.appendChild(el("div", "muted", "Ready for review. Nothing has been merged or deployed."));
   }
-  if (j.state === "completed" && j.pr_url) d.appendChild(el("div", "meta", "Ready for review. Nothing has been merged or deployed."));
-  if (j.cancel_note) d.appendChild(el("div", "meta", j.cancel_note));
-  if (j.contact_error && !FINAL.includes(j.state)) d.appendChild(el("div", "meta", "Can't reach Dusk right now (" + j.contact_error + "). The job is kept and checked again automatically."));
-  if (j.summary) {
-    d.appendChild(el("div", "meta", "Dusk's summary (from the worker, not checked by Sunny):"));
-    d.appendChild(el("pre", "", j.summary));
+  if (j.cancel_note) about.appendChild(el("div", "muted", j.cancel_note));
+  if (j.contact_error && !FINAL.includes(j.state)) about.appendChild(el("div", "muted", "Can't reach Dusk right now (" + j.contact_error + "). The job is kept and checked again automatically."));
+  d.appendChild(about);
+  if (j.summary) d.append(el("div", "muted", "Dusk's summary (from the worker, not checked by Sunny):"), el("pre", "mono", j.summary));
+
+  if (tail) {
+    const t = el("pre", "mono tail");
+    t.dataset.job = j.job_id; t.hidden = true;
+    d.appendChild(t);
   }
+
   const row = el("div", "row");
-  if (j.state !== "not_sent") {
-    const logBtn = el("button", "", FINAL.includes(j.state) ? "View log" : "View progress");
-    const logBox = el("pre", "");
-    logBox.style.display = "none";
-    logBtn.addEventListener("click", async () => {
-      if (logBox.style.display === "block") { logBox.style.display = "none"; return; }
-      logBox.style.display = "block"; logBox.textContent = "Loading…";
-      try {
-        const { logs } = await api("/api/coding/jobs/" + encodeURIComponent(j.job_id) + "/logs");
-        logBox.textContent = logs.map(l => l.at + " " + l.line).join("\n") || "(no log lines yet)";
-      } catch (e) { logBox.textContent = e.message; }
-    });
-    row.appendChild(logBtn);
-    d.appendChild(logBox);
-  }
+  if (j.state === "not_sent") row.appendChild(button("Send again", "", () => post("/api/coding/jobs/" + enc(j.job_id) + "/retry").then(refreshJobs)));
+  else row.appendChild(button("View log", "", () => openJobs(j.job_id)));
   if (["queued", "running", "not_sent"].includes(j.state)) {
-    const c = el("button", "deny", j.state === "not_sent" ? "Discard" : "Cancel job");
-    c.addEventListener("click", async () => {
+    const c = button(j.state === "not_sent" ? "Discard" : "Cancel job", "danger", async () => {
       c.disabled = true; c.textContent = "Cancelling…";
       try {
-        const r = await api("/api/coding/jobs/" + encodeURIComponent(j.job_id) + "/cancel", "POST");
+        const r = await api("/api/coding/jobs/" + enc(j.job_id) + "/cancel", "POST");
         if (!r.confirmed && r.job.state !== "cancelled") showError("Dusk has not confirmed the cancellation yet. Sunny will keep trying.");
       } catch (e) { showError(e.message); }
-      refreshJobs();
+      jobsShown = "";  // redraw, so the button never stays stuck on "Cancelling"
+      refreshJobs().catch(() => {});
     });
     row.appendChild(c);
   }
-  if (j.state === "not_sent") {
-    const r = el("button", "approve", "Send again");
-    r.addEventListener("click", () => api("/api/coding/jobs/" + encodeURIComponent(j.job_id) + "/retry", "POST").then(refreshJobs).catch(e => showError(e.message)));
-    row.appendChild(r);
-  }
-  if (asNotice) {
-    const ok = el("button", "", "Dismiss");
-    ok.addEventListener("click", () => api("/api/coding/jobs/" + encodeURIComponent(j.job_id) + "/ack", "POST").then(refreshJobs).catch(e => showError(e.message)));
-    row.appendChild(ok);
-  }
+  if (asNotice) row.appendChild(button("Dismiss", "", () => post("/api/coding/jobs/" + enc(j.job_id) + "/ack").then(refreshJobs)));
   d.appendChild(row);
   return d;
 }
 
+let jobsShown = "";
 function renderJobs() {
-  const notices = document.getElementById("notices");
-  notices.replaceChildren();
-  for (const j of jobsCache.filter(j => FINAL.includes(j.state) && !j.acknowledged)) notices.appendChild(jobCard(j, true));
-  const panel = document.getElementById("paneljobs");
-  panel.replaceChildren();
-  if (!jobsCache.length) panel.appendChild(el("p", "state", "No coding jobs yet. Ask Sunny for coding work and it goes to Dusk."));
-  for (const j of jobsCache) panel.appendChild(jobCard(j, false));
-  const box = document.getElementById("taskjobs");
-  if (box && selected) {
-    box.replaceChildren();
-    for (const j of jobsCache.filter(j => j.task_id === selected)) box.appendChild(jobCard(j, false));
-  }
+  const key = JSON.stringify(jobsCache);
+  if (key === jobsShown) return;
+  jobsShown = key;
+  // The side column: finished jobs you have not dismissed, then work that is still open.
+  const side = $("jobs");
+  side.replaceChildren();
+  for (const j of jobsCache.filter(j => FINAL.includes(j.state) && !j.acknowledged)) side.appendChild(jobCard(j, true));
+  for (const j of jobsCache.filter(j => !FINAL.includes(j.state))) side.appendChild(jobCard(j, false, true));
+  paintTail();
+  const list = $("joblist");
+  list.replaceChildren(el("h2", "", "Dusk coding jobs"));
+  if (!jobsCache.length) list.appendChild(el("p", "muted", "No coding jobs yet. Ask Sunny for coding work and it goes to Dusk."));
+  for (const j of jobsCache) list.appendChild(jobCard(j, false));
 }
 
 let jobsBusy = false;
@@ -357,15 +679,58 @@ async function refreshJobs() {
   jobsBusy = true;
   try { jobsCache = (await api("/api/coding/jobs")).jobs; renderJobs(); }
   finally { jobsBusy = false; }
+  await refreshLog();
 }
 
-document.getElementById("dusk").addEventListener("click", () => {
-  const panel = document.getElementById("panel");
-  const open = panel.classList.toggle("open");
-  document.getElementById("dusk").setAttribute("aria-expanded", String(open));
-  if (open) { refreshJobs().catch(() => {}); panel.scrollIntoView({ block: "nearest" }); }
-});
+const TAIL_LINES = 4;
+let logLines = [];
+function paintTail() {
+  for (const t of $("jobs").querySelectorAll(".tail")) {
+    t.hidden = !logLines.length || !logFor.startsWith(t.dataset.job);
+    if (!t.hidden) t.textContent = logLines.slice(-TAIL_LINES).join("\n");
+  }
+}
 
+let logFor = "";  // the job and state the shown log belongs to
+let logBusy = false;
+async function refreshLog() {
+  if (logBusy) return;
+  const j = logJob();
+  // On Dawn's tab only the side column needs the log, and only while a job is open.
+  if (view === "dawn" && (!j || FINAL.includes(j.state))) return;
+  $("log").hidden = !j; $("logempty").hidden = !!j;
+  if (!j) { $("logcap").textContent = ""; logFor = ""; return; }
+  const key = j.job_id + j.state;
+  if (key === logFor && FINAL.includes(j.state)) return;  // a finished job's log no longer changes
+  const box = $("log");
+  if (!logFor.startsWith(j.job_id)) { box.textContent = "Loading…"; logFor = ""; }
+  $("logcap").textContent = j.title;
+  logBusy = true;
+  let changed = false;
+  try {
+    const { logs } = await api("/api/coding/jobs/" + enc(j.job_id) + "/logs");
+    changed = logJob() !== null && logJob().job_id !== j.job_id;
+    if (!changed) {
+      const atEnd = !logFor || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+      logLines = logs.map(l => new Date(l.at).toLocaleTimeString([], { timeStyle: "short" }) + "  " + l.line);
+      box.textContent = logLines.join("\n") || "(no log lines yet)";
+      if (atEnd) box.scrollTop = box.scrollHeight;
+      logFor = key;
+      paintTail();
+    }
+  } catch (e) {
+    if (!logFor) box.textContent = "Could not get the log: " + e.message;
+    else $("logcap").textContent = "Not updating: " + e.message;
+  } finally { logBusy = false; }
+  if (changed) refreshLog().catch(() => {});  // you picked another job while this one was loading
+}
+
+setInterval(() => { if (!document.hidden) { checkDusk(false); refreshJobs().catch(() => {}); } }, 10000);
+setInterval(() => { if (!document.hidden) { refreshShot().catch(() => {}); refreshLog().catch(() => {}); } }, 4000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkDusk(true); refreshShot().catch(() => {}); refreshLog().catch(() => {}); } });
+
+show("dawn");
+checkDusk(true);
 refreshJobs().catch(() => {});
 refreshTasks().catch(e => showError(e.message));
 </script>
