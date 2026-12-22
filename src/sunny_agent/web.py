@@ -75,6 +75,7 @@ def create_app(
     jobs: CodingJobs | None = None,
     chat: ChatService | None = None,
     memory: MemoryStore | None = None,
+    vault: Any = None,
     screenshots: ScreenshotView | None = None,
 ) -> Starlette:
     token = token or secrets.token_urlsafe(32)
@@ -261,6 +262,20 @@ def create_app(
         store.log(None, "memory", data={"note": request.path_params["note_id"]})
         return JSONResponse({"deleted": deleted})
 
+    # -- vault: Markdown notes Sunny learns from (read only here) ------------------------------
+
+    async def vault_status(request: Request) -> Response:
+        if vault is None:
+            return JSONResponse({"error": "The vault is not available"}, status_code=404)
+        return JSONResponse(await asyncio.to_thread(vault.status))
+
+    async def vault_search(request: Request) -> Response:
+        if vault is None:
+            return JSONResponse({"error": "The vault is not available"}, status_code=404)
+        hits, mode = await asyncio.to_thread(vault.search, request.query_params.get("q", "")[:500], 8)
+        return JSONResponse({"mode": mode, "hits": [
+            {"path": h.path, "heading": h.heading, "text": h.text[:600], "score": h.score} for h in hits]})
+
     async def chat_stop(request: Request) -> Response:
         if chat is None:
             return _no_chat()
@@ -371,6 +386,8 @@ def create_app(
         Route("/api/memory/{note_id}", memory_edit, methods=["PUT"]),
         Route("/api/memory/{note_id}", memory_delete, methods=["DELETE"]),
         Route("/api/memory/{note_id}/keep", memory_keep, methods=["POST"]),
+        Route("/api/vault", vault_status, methods=["GET"]),
+        Route("/api/vault/search", vault_search, methods=["GET"]),
         Route("/api/chats", chats, methods=["GET"]),
         Route("/api/chats", chat_send, methods=["POST"]),
         Route("/api/chats/{chat_id}", chat_detail, methods=["GET"]),

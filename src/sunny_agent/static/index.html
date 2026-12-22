@@ -161,6 +161,15 @@
   .suggestions { display:grid; gap:10px; padding:14px; border:1px dashed var(--sun); border-radius:12px; }
   .suggestions h3 { font-size:15px; color:var(--sun); }
   .note.suggested { border-style:dashed; }
+  .vault { display:grid; gap:10px; padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--well); }
+  .vault h3 { font-size:15px; }
+  .vault form { display:flex; align-items:center; gap:8px; padding:0; border:0; }
+  .vault input { flex:1; min-height:36px; padding:0 12px; border:1px solid var(--edge); border-radius:9px; background:var(--raised); font-size:15px; }
+  .vault input:focus { border-color:var(--cyan); outline:0; }
+  .vault form button { min-height:36px; padding:0 14px; }
+  .vault .hit { display:grid; gap:4px; padding:10px 12px; border:1px solid var(--line); border-radius:9px; background:var(--raised); }
+  .vault .hit .text { white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; }
+  .vault .path { font-family:ui-monospace, Consolas, monospace; font-size:12.5px; color:var(--cyan); overflow-wrap:anywhere; }
   .note .row button, #memoryview .add button { min-height:36px; padding:0 14px; }
   .msg .remember { float:right; min-height:28px; margin:-4px -6px 0 10px; padding:0 10px; font-size:13px; font-weight:500;
                    border-color:transparent; background:none; color:var(--muted); }
@@ -819,6 +828,8 @@ let memoryFrom = null;   // the chat a note being added came from
 let editing = null;      // the note being edited
 let memorySig = "";
 let memoryDraft = "";    // what is typed in the new-note box survives a redraw
+let vaultQuery = "";     // the vault search and its results survive a redraw too
+let vaultFound = null;
 $("memorybtn").addEventListener("click", () => openMemory());
 
 function openMemory(text, fromChat) {
@@ -835,7 +846,8 @@ async function refreshMemory(prefill) {
   $("memorycount").textContent = (notes.length ? count(notes.length, "note") + " kept" : "Nothing kept yet.")
     + (offered.length ? " · " + count(offered.length, "suggestion") : "");
   if (lower !== "memory") return;
-  const sig = JSON.stringify(all.map(n => [n.id, n.updated_at, n.status]));
+  const vault = await api("/api/vault").catch(() => null);
+  const sig = JSON.stringify([all.map(n => [n.id, n.updated_at, n.status]), vault && [vault.notes, vault.semantic]]);
   if (prefill === undefined && sig === memorySig) return;
   memorySig = sig;
   const box = $("memoryview");
@@ -866,6 +878,7 @@ async function refreshMemory(prefill) {
   row.appendChild(save);
   add.append(input, row);
   box.appendChild(add);
+  if (vault) box.appendChild(vaultBox(vault));
 
   if (offered.length) {
     const sug = el("div", "suggestions");
@@ -912,6 +925,49 @@ async function refreshMemory(prefill) {
   if (prefill) { input.focus(); $("lower").scrollTop = 0; }
 }
 refreshMemory().catch(() => {});
+
+function vaultBox(v) {
+  const box = el("section", "vault");
+  box.setAttribute("aria-label", "Vault");
+  box.appendChild(el("h3", "", "Vault"));
+  box.appendChild(el("p", "muted",
+    count(v.notes, "Markdown note") + " in " + v.folder + ", searched "
+    + (v.semantic ? "by meaning on Dawn (" + v.model + ")"
+       : v.loading ? "by keyword until the local model has loaded (the first start downloads it)"
+       : "by keyword only: the local model isn't available")
+    + ". Sunny recalls related notes in every chat and task, and writes its own into the Sunny folder. "
+    + "Open the folder in Obsidian to read or add notes."
+    + (v.skipped ? " " + count(v.skipped, "file") + " skipped (too big, or looked like it held a credential)." : "")));
+  const form = el("form");
+  const q = el("input");
+  q.type = "search"; q.value = vaultQuery; q.placeholder = "Search the vault, for example: habit tracker design";
+  q.setAttribute("aria-label", "Search the vault");
+  const go = el("button", "", "Search");
+  go.type = "submit";
+  form.append(q, go);
+  const results = el("div");
+  results.style.display = "grid"; results.style.gap = "8px";
+  const show = () => {
+    results.replaceChildren();
+    if (!vaultFound) return;
+    if (!vaultFound.hits.length) { results.appendChild(el("p", "muted", "Nothing in the vault matches.")); return; }
+    for (const h of vaultFound.hits) {
+      const d = el("div", "hit");
+      d.append(el("span", "path", h.path), el("span", "muted", h.heading), el("div", "text", h.text));
+      results.appendChild(d);
+    }
+  };
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    vaultQuery = q.value.trim();
+    if (!vaultQuery) { vaultFound = null; show(); return; }
+    try { vaultFound = await api("/api/vault/search?q=" + enc(vaultQuery)); show(); }
+    catch (e) { showError(e.message); }
+  });
+  show();
+  box.append(form, results);
+  return box;
+}
 
 // -- Dusk -----------------------------------------------------------------------------------
 // The page only asks Sunny; Sunny checks Dusk with its own token.

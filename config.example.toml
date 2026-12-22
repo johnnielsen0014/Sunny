@@ -29,6 +29,15 @@ stop_hotkey = "ctrl+alt+shift+esc"
 log_retention_days = 30
 screenshot_retention_days = 7
 
+[memory]
+# Sunny's vault: Markdown notes it learns from. Open this folder in Obsidian if you like.
+# Sunny writes only in its "Sunny" subfolder and never changes your own notes.
+vault = "C:\\AI-Workspace\\vault"
+# Search by meaning with a small model that runs on Dawn (downloaded once into <workspace>\\models).
+# false = keyword search only.
+semantic = true
+embedding_model = "BAAI/bge-small-en-v1.5"
+
 [browser]
 # "msedge" uses the Edge that ships with Windows, so no browser download is needed.
 channel = "msedge"

@@ -18,6 +18,7 @@ from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, Tex
 from sunny_agent.approvals import ApprovalBroker
 from sunny_agent.chat import BRIEF_REQUEST, ChatService
 from sunny_agent.memory import MemoryStore
+from sunny_agent.vault import Vault
 from sunny_agent.coding import WorkerClient
 from sunny_agent.coding_jobs import CodingJobs
 from sunny_agent.dusk_status import DuskMonitor
@@ -34,6 +35,7 @@ from sunny_common.states import TaskState
 from sunny_worker.jobs import JobRunner, RepoPolicy, WorkerSettings
 from sunny_worker.jobstore import JobStore
 from sunny_worker.server import create_app as create_worker
+from fake_embedder import FakeEmbedder
 
 CHROMIUM = os.environ.get("SUNNY_TEST_CHROMIUM") or ("/opt/pw-browsers/chromium" if os.path.exists("/opt/pw-browsers/chromium") else None)
 pytestmark = pytest.mark.skipif(not CHROMIUM, reason="needs Playwright and a Chromium")
@@ -90,6 +92,8 @@ class Sunny:
         self.jobs = CodingJobs(client, self.store, self.stop, [REPO], interval=0.2)
         self.runner = TaskRunner(self.store, self.broker, self.stop, self.execute)
         self.memory = MemoryStore(self.store)
+        self.vault = Vault(self.store, tmp_path / "vault", self.stop, FakeEmbedder())
+        self.vault.ensure()
         self.chat = ChatService(self.store, self.stop, SessionSettings(model="m", workspace=str(tmp_path)),
                                 client_factory=Talker, suggest=self.memory.suggest)
 
@@ -116,7 +120,7 @@ class Sunny:
 
     def app(self):
         return create_app(self.store, self.broker, self.stop, self.runner, token="page-token", poll_seconds=0.05,
-                          dusk=DuskMonitor(self.online), jobs=self.jobs, chat=self.chat, memory=self.memory, screenshots=ScreenshotView(self.shots))
+                          dusk=DuskMonitor(self.online), jobs=self.jobs, chat=self.chat, memory=self.memory, vault=self.vault, screenshots=ScreenshotView(self.shots))
 
 
 @contextlib.contextmanager
@@ -147,7 +151,8 @@ def opened(tmp_path):
     sunny = Sunny(tmp_path)
     with serving(sunny) as url, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=CHROMIUM)
-        page = browser.new_page(viewport={"width": 1440, "height": 870})
+        page = browser.new_page(viewport={"width": 1440, "height": 870},
+                                device_scale_factor=2 if os.environ.get("SUNNY_SCREENSHOT_DIR") else 1)
         page.set_default_timeout(8000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -379,3 +384,34 @@ def test_chat_summary_suggests_a_note_that_is_kept_with_one_click(opened):
     page.wait_for_selector(".note:not(.suggested) >> text=Owner wants reminders at dusk")
     assert [n["text"] for n in sunny.memory.list()] == ["Owner wants reminders at dusk"]
     expect(page.locator("#memorycount")).to_have_text("1 note kept")
+
+
+def test_vault_status_and_search_in_the_memory_panel(opened):
+    from playwright.sync_api import expect
+
+    sunny, page = opened
+    ideas = sunny.vault.root / "Ideas"
+    ideas.mkdir()
+    (ideas / "Habit tracker.md").write_text(
+        "# Habit tracker\n\n## Storage\n\nKeep habits in SQLite on Dawn; one table per habit log.\n\n"
+        "## Look\n\nDark theme with the Dawn and Dusk colours.", encoding="utf-8")
+    (sunny.vault.root / "Shopping.md").write_text("# Shopping\n\nBread, milk, bananas.", encoding="utf-8")
+    sunny.vault.sync()
+    page.click("#memorybtn")
+    box = page.locator("#memoryview .vault")
+    expect(box).to_contain_text("3 Markdown notes")
+    expect(box).to_contain_text("by meaning on Dawn (fake-bow)")
+    page.fill(".vault input", "which database for the habit tracker")
+    page.press(".vault input", "Enter")
+    first = page.locator(".vault .hit").first
+    expect(first.locator(".path")).to_have_text("Ideas/Habit tracker.md")
+    expect(first).to_contain_text("Habit tracker > Storage")
+    expect(page.locator(".vault .hit", has_text="bananas")).to_have_count(0)
+    # A memory redraw (a new note) keeps the search and its results.
+    page.fill("#memoryview textarea", "Short answers please.")
+    page.click("#memoryview >> text=Add note")
+    page.wait_for_selector(".note >> text=Short answers please.")
+    expect(page.locator(".vault input")).to_have_value("which database for the habit tracker")
+    expect(page.locator(".vault .hit .path").first).to_have_text("Ideas/Habit tracker.md")
+    if os.environ.get("SUNNY_SCREENSHOT_DIR"):
+        box.screenshot(path=os.path.join(os.environ["SUNNY_SCREENSHOT_DIR"], "vault.png"))

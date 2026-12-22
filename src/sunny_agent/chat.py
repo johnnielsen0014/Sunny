@@ -258,7 +258,11 @@ class ChatService:
         status: Callable[[str], str] | None = None,
         suggest: Callable[[str, str], None] | None = None,
         auto_summary: bool = True,
+        recall: Callable[[str, str], str | None] | None = None,
+        archive: Callable[[dict[str, Any], str, list[str]], Any] | None = None,
     ) -> None:
+        self.recall = recall    # related notes from the vault for a message (vault.py); runs in a thread
+        self.archive = archive  # writes the chat's summary into the vault (vault.py); runs in a thread
         self.auto_summary = auto_summary
         self.suggest = suggest  # offers a fact from a chat to the owner's Memory panel (memory.py)
         self._summaries: dict[str, asyncio.Task] = {}
@@ -362,7 +366,12 @@ class ChatService:
         chat = self.db.get(chat_id) or {}
         state, detail = "idle", None
         try:
-            reply, session_id, state, detail = await self._ask(text, chat.get("session_id"), self._context(chat_id))
+            context = self._context(chat_id)
+            if role == "assistant":
+                recalled = await self._recall(chat_id, text)
+                if recalled:
+                    context = f"{context}\n\n{recalled}" if context else recalled
+            reply, session_id, state, detail = await self._ask(text, chat.get("session_id"), context)
             if session_id:
                 self.db.update(chat_id, session_id=session_id)
             if reply:
@@ -419,8 +428,22 @@ class ChatService:
                     self.suggest(chat_id, fact)
                 except Exception:  # noqa: BLE001 - a refused or duplicate suggestion is fine
                     log.info("Suggested note skipped", exc_info=True)
+        if self.archive is not None:
+            try:
+                await asyncio.to_thread(self.archive, self.db.get(chat_id) or chat, summary, facts)
+            except Exception:  # noqa: BLE001 - the vault note is a copy; the summary is already saved
+                log.exception("Chat note for the vault failed")
         self.store.log(None, "memory", data={"chat": chat_id})
         return summary
+
+    async def _recall(self, chat_id: str, text: str) -> str | None:
+        if self.recall is None:
+            return None
+        try:
+            return await asyncio.to_thread(self.recall, text, chat_id)
+        except Exception:  # noqa: BLE001 - recall never stops a reply
+            log.exception("Vault recall failed")
+            return None
 
     def _context(self, chat_id: str) -> str | None:
         if self.status is None:

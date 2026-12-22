@@ -19,6 +19,8 @@ from .awareness import SPECS as AWARENESS_SPECS
 from .awareness import Awareness, build_chat_tools
 from .memory import SPECS as MEMORY_SPECS
 from .memory import MemoryStore, build_memory_tools
+from .vault import DEFAULT_MODEL, SYNC_SECONDS, FastEmbedder, Vault, build_vault_tools, chat_note, task_note
+from .vault import SPECS as VAULT_SPECS
 from .coding import SPECS as CODING_SPECS
 from .chat import ChatService, ChatStore
 from .coding import worker_from_config
@@ -56,6 +58,30 @@ async def watch_stop_file(stop: StopFlag, runner: TaskRunner, every: float = 0.2
         await asyncio.sleep(every)
 
 
+def vault_from_config(cfg, store: Store, stop: StopFlag) -> Vault:
+    """[memory] vault = folder (default <workspace>\\vault); semantic = false turns the local model off."""
+    section = cfg.raw.get("memory", {})
+    root = Path(section.get("vault") or Path(cfg.workspace) / "vault")
+    embedder = None
+    if section.get("semantic", True):
+        embedder = FastEmbedder(section.get("embedding_model") or DEFAULT_MODEL, Path(cfg.workspace) / "models")
+    vault = Vault(store, root, stop, embedder)
+    vault.ensure()
+    return vault
+
+
+async def keep_vault_indexed(vault: Vault, every: float = SYNC_SECONDS) -> None:
+    """Index the vault at startup (the first run downloads the model), then pick up edits every few minutes."""
+    while True:
+        try:
+            counts = await asyncio.to_thread(vault.sync)
+            if counts["indexed"] or counts["removed"]:
+                log.info("Vault indexed: %s", counts)
+        except Exception:  # noqa: BLE001 - indexing never stops Sunny
+            log.exception("Vault indexing failed")
+        await asyncio.sleep(every)
+
+
 async def serve(config_path: Path, open_browser: bool) -> None:
     scrub_environment()
     cfg = load(config_path)
@@ -73,8 +99,9 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         user_writable_roots=(str(home / "Downloads"), str(home / "AppData" / "Local" / "Temp"), str(home / "Desktop")),
         denied_domains=tuple(cfg.raw.get("browser", {}).get("denied_domains", [])),
     )
-    specs = {**SPECS, **BROWSER_SPECS, **AWARENESS_SPECS, **MEMORY_SPECS}
+    specs = {**SPECS, **BROWSER_SPECS, **AWARENESS_SPECS, **MEMORY_SPECS, **VAULT_SPECS}
     memory = MemoryStore(store)
+    vault = vault_from_config(cfg, store, stop)
     jobs: CodingJobs | None = None
     worker = cfg.raw.get("worker", {})
     client, worker_state = worker_from_config(worker)
@@ -119,22 +146,44 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     async def execute(task_id: str, prompt: str, origin: Origin, resume: str | None):
         # The coding tools are bound to this task, so every Dusk job is tracked against it.
         coding_tools = build_coding_tools(jobs, task_id) if jobs else []
-        memory_tools = build_memory_tools(memory, stop, task_id)
+        memory_tools = build_memory_tools(memory, stop, task_id) + build_vault_tools(vault, stop, task_id)
         tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools + coding_tools + memory_tools)
         try:
             context = awareness.snapshot(task_id=task_id)
         except Exception:  # noqa: BLE001 - a broken snapshot never stops a task
             log.exception("Status snapshot failed")
             context = None
+        if resume is None:  # a continued task already has its recall in the session
+            try:
+                recalled = await asyncio.to_thread(vault.recall, prompt[:4000])
+            except Exception:  # noqa: BLE001 - recall never stops a task
+                log.exception("Vault recall failed")
+                recalled = None
+            if recalled:
+                context = f"{context}\n\n{recalled}" if context else recalled
         options = build_options(settings, bridge, tool_server, origin, task_id, resume=resume, context=context)
-        return await run_task(prompt, task_id, store, options, settings)
+        outcome = await run_task(prompt, task_id, store, options, settings)
+        task = store.get_task(task_id)
+        if task is not None and not stop.is_set():
+            try:  # what was asked and how it ended, so later chats and tasks can learn from it
+                await asyncio.to_thread(task_note, vault, task, prompt, outcome.text, outcome.state.value)
+                await asyncio.to_thread(vault.sync)
+            except Exception:  # noqa: BLE001 - the vault note never changes the task's result
+                log.exception("Task note for the vault failed")
+        return outcome
 
     runner = TaskRunner(store, broker, stop, execute)
     # Chat and task modes see each other through one read-only snapshot.
     awareness = Awareness(store, stop, specs, dusk=dusk, jobs=jobs, broker=broker, running=runner.running_ids,
-                          desktop_checks=checks, memory=memory)
+                          desktop_checks=checks, memory=memory, vault=vault)
+
+    def archive_chat(chat: dict, summary: str, facts: list[str]) -> None:
+        chat_note(vault, chat, summary, facts)
+        vault.sync()
+
     chat = ChatService(store, stop, settings, repos=jobs.repos if jobs else None,
-                       status=lambda chat_id: awareness.snapshot(chat_id=chat_id), suggest=memory.suggest)
+                       status=lambda chat_id: awareness.snapshot(chat_id=chat_id), suggest=memory.suggest,
+                       recall=lambda text, chat_id: vault.recall(text, exclude=chat_id), archive=archive_chat)
 
     def on_cancel(task_id: str | None):
         if task_id is None:  # emergency stop: stop chat replies and cancel Dusk jobs
@@ -143,7 +192,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         return jobs.cancel_for_task(task_id) if jobs else None
 
     runner.on_cancel = on_cancel
-    app = create_app(store, broker, stop, runner, dusk=dusk, jobs=jobs, chat=chat, memory=memory, screenshots=ScreenshotView(screenshot_dir))
+    app = create_app(store, broker, stop, runner, dusk=dusk, jobs=jobs, chat=chat, memory=memory, vault=vault, screenshots=ScreenshotView(screenshot_dir))
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.ui_bind, port=cfg.ui_port, log_level="warning"))
     servers = [server]
     mira = cfg.raw.get("mira_listener", {})
@@ -165,6 +214,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     watcher = asyncio.create_task(watch_stop_file(stop, runner))
     dusk_loop = asyncio.create_task(dusk.run())
     jobs_loop = asyncio.create_task(jobs.run()) if jobs else None
+    vault_loop = asyncio.create_task(keep_vault_indexed(vault))
     url = f"http://127.0.0.1:{cfg.ui_port}/"
     print(f"Sunny is running at {url} (log: {log_path})")
     if open_browser:
@@ -179,6 +229,9 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await dusk_loop
         await dusk.stop()
+        vault_loop.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await vault_loop
         if jobs_loop is not None:
             jobs_loop.cancel()
             with contextlib.suppress(asyncio.CancelledError):
