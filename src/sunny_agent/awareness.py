@@ -102,7 +102,7 @@ class Awareness:
         notes, hidden = self.memory.for_prompt()
         if not notes:
             return ["Saved memory: no notes yet. The owner adds notes in the page; a task can save one with "
-                    "memory_save, which the owner approves."]
+                    "memory_save."]
         head = "Saved memory (notes the owner keeps, newest first; follow them unless the owner says otherwise now"
         head += f"; {hidden} older notes not shown, a task can find them with memory_search):" if hidden else "):"
         return [head] + [f"- {_clip(n['text'], 2000)} (from {MEMORY_SOURCES.get(n['source'], n['source'])}, "
