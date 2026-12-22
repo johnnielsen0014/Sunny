@@ -382,3 +382,13 @@ def test_command_line_check_without_worker_config(tmp_path, capsys):
     cfg.write_text('[agent]\nworkspace = "%s"\n' % str(tmp_path).replace("\\", "/"))
     assert main(["--config", str(cfg)]) == 1
     assert "Dusk · Not configured (not_configured)" in capsys.readouterr().out
+
+
+def test_command_line_explains_an_old_config(tmp_path, capsys):
+    from sunny_agent.dusk_status import main
+
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('\ufeff[agent]\nworkspace = "%s"\n[worker]\nurl = "https://192.168.40.10:8443"\ntls_pin_sha256 = "X"\n'
+                   % str(tmp_path).replace("\\", "/"), encoding="utf-8")
+    assert main(["--config", str(cfg)]) == 1
+    assert "no tls_cert_file (it still has the old tls_pin_sha256)" in capsys.readouterr().out

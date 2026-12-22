@@ -105,6 +105,38 @@ function Find-BasePython($previous) {
     throw "No Python 3.11+ found. Install it with: winget install -e --id Python.Python.3.12 --scope user"
 }
 
+function Repair-WorkerSection($configFile) {
+    # Configs made before the certificate-file change have tls_pin_sha256 and no tls_cert_file or repos,
+    # which leaves Dusk "Not configured". Bring the [worker] section up to date, keeping everything else.
+    $lines = [System.Collections.Generic.List[string]]([IO.File]::ReadAllLines($configFile))
+    $start = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[worker\]\s*$') { $start = $i; break } }
+    if ($start -lt 0) { return }
+    $end = $lines.Count
+    for ($i = $start + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[') { $end = $i; break } }
+    $section = $lines.GetRange($start + 1, $end - $start - 1)
+    $changed = @()
+    $kept = [System.Collections.Generic.List[string]]::new()
+    foreach ($l in $section) {
+        if ($l -match '^\s*tls_pin_sha256\s*=') { $changed += "removed the old tls_pin_sha256"; continue }
+        $kept.Add($l)
+    }
+    $has = { param($key) [bool]($kept | Where-Object { $_ -match "^\s*$key\s*=" }) }
+    $add = [System.Collections.Generic.List[string]]::new()
+    if (-not (& $has "url")) { $add.Add('url = "https://192.168.40.10:8443"'); $changed += "added url" }
+    if (-not (& $has "token_credential")) { $add.Add('token_credential = "sunny/worker-token"'); $changed += "added token_credential" }
+    if (-not (& $has "tls_cert_file")) { $add.Add('tls_cert_file = "C:\\ProgramData\\Sunny\\worker.crt"'); $changed += "added tls_cert_file" }
+    if (-not (& $has "repos")) { $add.Add('repos = ["johnnielsen0014/sunny"]'); $changed += "added repos" }
+    if (-not $changed) { return }
+    $new = [System.Collections.Generic.List[string]]::new()
+    $new.AddRange($lines.GetRange(0, $start + 1))
+    $new.AddRange($add)
+    $new.AddRange($kept)
+    $new.AddRange($lines.GetRange($end, $lines.Count - $end))
+    [IO.File]::WriteAllLines($configFile, $new)  # UTF-8 without BOM
+    Say ("Updated the [worker] section in config.toml: " + ($changed -join ", "))
+}
+
 function Get-Backups {
     Get-ChildItem $Parent -Directory -Filter "$Name-backup-*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending
 }
@@ -166,6 +198,7 @@ try {
         Add-Content $config "`n[worker]`nurl = `"https://192.168.40.10:8443`"`ntoken_credential = `"sunny/worker-token`"`ntls_cert_file = `"C:\\ProgramData\\Sunny\\worker.crt`"`nrepos = [`"johnnielsen0014/sunny`"]`n"
         Say "Added the [worker] section for Dusk to config.toml"
     }
+    Repair-WorkerSection $config
     Say "Creating the virtual environment and installing (a few minutes)"
     $basePy = Find-BasePython $backup
     Say "Using Python at $basePy"

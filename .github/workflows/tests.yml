@@ -54,6 +54,22 @@ jobs:
           powershell -ExecutionPolicy Bypass -File scripts/update-sunny.ps1 -Branch "${{ github.head_ref || github.ref_name }}" -Root "$env:RUNNER_TEMP\sunny" -NoStart
           & "$env:RUNNER_TEMP\sunny\.venv\Scripts\python.exe" -c "import sunny_agent.coding"
           if ($LASTEXITCODE -ne 0) { throw "update without py failed" }
+      - name: Update repairs a config from before the certificate-file change
+        shell: powershell
+        run: |
+          $cfg = "$env:RUNNER_TEMP\sunny\config.toml"
+          $text = (Get-Content $cfg -Raw) -replace '(?ms)^\[worker\].*?(?=^\[)', "[worker]`r`nurl = `"https://192.168.40.10:8443`"`r`ntoken_credential = `"sunny/worker-token`"`r`ntls_pin_sha256 = `"OLD`"`r`npoll_seconds = 15`r`n`r`n"
+          [IO.File]::WriteAllText($cfg, $text)
+          if (Select-String $cfg -Pattern '^tls_cert_file' -Quiet) { throw "test setup failed" }
+          powershell -ExecutionPolicy Bypass -File scripts/update-sunny.ps1 -Branch "${{ github.head_ref || github.ref_name }}" -Root "$env:RUNNER_TEMP\sunny" -NoStart
+          $cfg = "$env:RUNNER_TEMP\sunny\config.toml"
+          Get-Content $cfg
+          if (Select-String $cfg -Pattern 'tls_pin_sha256' -Quiet) { throw "old pin kept" }
+          if (-not (Select-String $cfg -Pattern '^tls_cert_file = "C:\\\\ProgramData\\\\Sunny\\\\worker.crt"' -Quiet)) { throw "tls_cert_file not added" }
+          if (-not (Select-String $cfg -Pattern '^repos = ' -Quiet)) { throw "repos not added" }
+          if (-not (Select-String $cfg -Pattern '^poll_seconds = 15' -Quiet)) { throw "other keys lost" }
+          & "$env:RUNNER_TEMP\sunny\.venv\Scripts\python.exe" -c "import tomllib,sys; c=tomllib.load(open(sys.argv[1],'rb'))['worker']; assert c['tls_cert_file']=='C:\\ProgramData\\Sunny\\worker.crt', c; assert c['repos']==['johnnielsen0014/sunny']" $cfg
+          if ($LASTEXITCODE -ne 0) { throw "config does not parse as expected" }
       - name: Roll back
         shell: powershell
         run: |
