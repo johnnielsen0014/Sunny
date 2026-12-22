@@ -17,6 +17,8 @@ from sunny_common.claude_auth import scrub_environment
 from .approvals import ApprovalBroker
 from .awareness import SPECS as AWARENESS_SPECS
 from .awareness import Awareness, build_chat_tools
+from .memory import SPECS as MEMORY_SPECS
+from .memory import MemoryStore, build_memory_tools
 from .coding import SPECS as CODING_SPECS
 from .chat import ChatService, ChatStore
 from .coding import worker_from_config
@@ -71,7 +73,8 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         user_writable_roots=(str(home / "Downloads"), str(home / "AppData" / "Local" / "Temp"), str(home / "Desktop")),
         denied_domains=tuple(cfg.raw.get("browser", {}).get("denied_domains", [])),
     )
-    specs = {**SPECS, **BROWSER_SPECS, **AWARENESS_SPECS}
+    specs = {**SPECS, **BROWSER_SPECS, **AWARENESS_SPECS, **MEMORY_SPECS}
+    memory = MemoryStore(store)
     jobs: CodingJobs | None = None
     worker = cfg.raw.get("worker", {})
     client, worker_state = worker_from_config(worker)
@@ -115,7 +118,8 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     async def execute(task_id: str, prompt: str, origin: Origin, resume: str | None):
         # The coding tools are bound to this task, so every Dusk job is tracked against it.
         coding_tools = build_coding_tools(jobs, task_id) if jobs else []
-        tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools + coding_tools)
+        memory_tools = build_memory_tools(memory, stop, task_id)
+        tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools + coding_tools + memory_tools)
         try:
             context = awareness.snapshot(task_id=task_id)
         except Exception:  # noqa: BLE001 - a broken snapshot never stops a task
@@ -127,7 +131,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     runner = TaskRunner(store, broker, stop, execute)
     # Chat and task modes see each other through one read-only snapshot.
     awareness = Awareness(store, stop, specs, dusk=dusk, jobs=jobs, broker=broker, running=runner.running_ids,
-                          desktop_checks=checks)
+                          desktop_checks=checks, memory=memory)
     chat = ChatService(store, stop, settings, repos=jobs.repos if jobs else None,
                        status=lambda chat_id: awareness.snapshot(chat_id=chat_id))
 
@@ -138,7 +142,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         return jobs.cancel_for_task(task_id) if jobs else None
 
     runner.on_cancel = on_cancel
-    app = create_app(store, broker, stop, runner, dusk=dusk, jobs=jobs, chat=chat, screenshots=ScreenshotView(screenshot_dir))
+    app = create_app(store, broker, stop, runner, dusk=dusk, jobs=jobs, chat=chat, memory=memory, screenshots=ScreenshotView(screenshot_dir))
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.ui_bind, port=cfg.ui_port, log_level="warning"))
     servers = [server]
     mira = cfg.raw.get("mira_listener", {})

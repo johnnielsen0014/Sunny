@@ -144,6 +144,16 @@
   .brief .go { background:var(--sun-ink); color:#fff; }
   .brief :focus-visible { outline-color:var(--sun-ink); }
   .brief.used { background:var(--raised); color:var(--fg); border:1px solid var(--line); white-space:pre-wrap; overflow-wrap:anywhere; }
+  #memoryview { display:flex; flex-direction:column; gap:12px; max-width:860px; }
+  #memoryview textarea { width:100%; min-height:70px; max-height:260px; padding:10px 12px; resize:vertical; border:1px solid var(--edge);
+                         border-radius:9px; background:var(--well); font-size:15px; line-height:1.45; }
+  #memoryview textarea:focus { border-color:var(--cyan); outline:0; }
+  .note { display:grid; gap:8px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+  .note .text { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .note .row button, #memoryview .add button { min-height:36px; padding:0 14px; }
+  .msg .remember { float:right; min-height:28px; margin:-4px -6px 0 10px; padding:0 10px; font-size:13px; font-weight:500;
+                   border-color:transparent; background:none; color:var(--muted); }
+  .msg .remember:hover { color:var(--fg); border-color:var(--edge); }
   .started { align-self:flex-start; display:flex; align-items:center; gap:10px; color:var(--ok); }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 
@@ -185,6 +195,8 @@
     <div id="tasks" class="list"></div>
     <div class="sub"><h2>Chats</h2><button id="newchat" type="button" title="Start a new chat. Nothing runs in a chat.">New chat</button></div>
     <div id="chats" class="list"></div>
+    <div class="sub"><h2>Memory</h2><button id="memorybtn" type="button" title="Notes Sunny keeps for every chat and task">Open</button></div>
+    <p id="memorycount" class="muted" style="padding:0 14px"></p>
   </nav>
   <section id="viewer" class="panel" aria-label="Viewer">
     <div class="tabs">
@@ -207,6 +219,7 @@
       <div id="detail"><p class="muted">Pick a task to see its steps.</p></div>
       <div id="joblist" hidden></div>
       <div id="chatview" hidden></div>
+      <div id="memoryview" hidden></div>
     </div>
   </section>
   <aside>
@@ -286,7 +299,8 @@ function showLower(which) {
   $("detail").hidden = which !== "task";
   $("joblist").hidden = which !== "jobs";
   $("chatview").hidden = which !== "chat";
-  $("viewer").classList.toggle("chatting", which === "chat");
+  $("memoryview").hidden = which !== "memory";
+  $("viewer").classList.toggle("chatting", which === "chat" || which === "memory");
 }
 for (const [id, label] of [["all", "All"], ...VIEWS]) {
   const b = button(label, "tab", () => show(id));
@@ -397,6 +411,8 @@ const ACTIONS = {
   "coding.list_tasks": () => "Listing the jobs on Dusk",
   "coding.cancel_task": () => "Asking Dusk to cancel a job",
   "chat.read": () => "Reading one of your chats",
+  "memory.search": a => "Searching your saved notes" + (a.query ? " for “" + a.query + "”" : ""),
+  "memory.save": () => "Saving a note to memory",
 };
 function toolName(sdk) { return String(sdk || "").replace(/^mcp__sunny__/, "").replace("_", "."); }
 function action(tool, args) {
@@ -489,6 +505,7 @@ function approvalTitle(a) {
     case "fs.list": return "List a folder";
     case "app.launch": return "Start " + visible(x.program);
     case "browser.navigate": return "Open " + visible(host(x.url));
+    case "memory.save": return "Remember a note";
   }
   return a.tool;
 }
@@ -584,7 +601,7 @@ es.onmessage = () => {
   if (pendingRefresh) return;
   pendingRefresh = setTimeout(() => {
     pendingRefresh = null;
-    for (const f of [refreshTasks, refreshDetail, refreshJobs, refreshShot, refreshChats, refreshChat]) f().catch(() => {});
+    for (const f of [refreshTasks, refreshDetail, refreshJobs, refreshShot, refreshChats, refreshChat, refreshMemory]) f().catch(() => {});
   }, 300);
 };
 
@@ -714,7 +731,9 @@ async function refreshChat(jump) {
       return;
     }
     const d = el("div", "msg " + m.role);
-    d.append(el("span", "who", (m.role === "user" ? "You" : "Sunny") + " · " + when(m.at)), document.createTextNode(m.text));
+    const keep = button("Remember", "remember", () => openMemory(m.text, id));
+    keep.title = "Save this, or part of it, to Sunny's memory";
+    d.append(keep, el("span", "who", (m.role === "user" ? "You" : "Sunny") + " · " + when(m.at)), document.createTextNode(m.text));
     list.appendChild(d);
   });
   if (chat.state === "thinking") list.appendChild(el("p", "thinking", "Sunny is thinking…"));
@@ -731,11 +750,89 @@ const armed = {};
 function confirmDelete(id) {
   if (armed[id] && Date.now() - armed[id] < 4000) { delete armed[id]; return true; }
   armed[id] = Date.now();
-  showError("Press Delete chat again to delete it.");
+  showError("Press Delete again to delete it.");
   return false;
 }
 
 refreshChats().catch(() => {});
+
+// -- memory: notes Sunny keeps for every chat and task ---------------------------------------
+const SOURCE_TEXT = { owner: "Added by you", chat: "Saved by you from a chat", task: "Saved by a task, approved by you" };
+let memoryFrom = null;   // the chat a note being added came from
+let editing = null;      // the note being edited
+let memorySig = "";
+let memoryDraft = "";    // what is typed in the new-note box survives a redraw
+$("memorybtn").addEventListener("click", () => openMemory());
+
+function openMemory(text, fromChat) {
+  memoryFrom = fromChat || null;
+  editing = null; memorySig = "";
+  showLower("memory");
+  refreshMemory(text).catch(e => showError(e.message));
+}
+
+async function refreshMemory(prefill) {
+  const { notes } = await api("/api/memory");
+  $("memorycount").textContent = notes.length ? count(notes.length, "note") + " kept" : "Nothing kept yet.";
+  if (lower !== "memory") return;
+  const sig = JSON.stringify(notes.map(n => [n.id, n.updated_at]));
+  if (prefill === undefined && sig === memorySig) return;
+  memorySig = sig;
+  const box = $("memoryview");
+  box.replaceChildren();
+  const head = el("div", "head");
+  const name = el("div");
+  name.append(el("h2", "", "Memory"), el("span", "muted",
+    "Notes Sunny reads in every chat and task. Never put passwords or keys here: Sunny refuses anything that looks like one."));
+  head.appendChild(name);
+  box.appendChild(head);
+
+  const add = el("div", "add");
+  const input = el("textarea");
+  input.setAttribute("aria-label", "New note");
+  input.placeholder = "Something Sunny should always know, for example: I'm in Sydney, and I like short answers.";
+  if (prefill) memoryDraft = prefill;
+  input.value = memoryDraft;
+  input.addEventListener("input", () => { memoryDraft = input.value; });
+  const save = button(memoryFrom ? "Remember this" : "Add note", "", async () => {
+    try {
+      await api("/api/memory", "POST", { text: input.value, chat_id: memoryFrom || undefined });
+      memoryFrom = null; memorySig = ""; memoryDraft = "";
+      refreshMemory().catch(() => {});
+    } catch (e) { showError(e.message); }
+  });
+  save.style.background = "var(--cyan)"; save.style.color = "#06282c"; save.style.border = "0";
+  const row = el("div", "row"); row.style.marginTop = "8px";
+  row.appendChild(save);
+  add.append(input, row);
+  box.appendChild(add);
+
+  if (!notes.length) box.appendChild(el("p", "muted", "No notes yet."));
+  for (const n of notes) {
+    const d = el("div", "note");
+    if (editing === n.id) {
+      const t = el("textarea"); t.value = n.text; t.setAttribute("aria-label", "Edit note");
+      const r = el("div", "row");
+      r.append(button("Save", "", async () => {
+        try { await api("/api/memory/" + enc(n.id), "PUT", { text: t.value }); editing = null; memorySig = ""; refreshMemory().catch(() => {}); }
+        catch (e) { showError(e.message); }
+      }), button("Cancel", "", () => { editing = null; memorySig = ""; refreshMemory().catch(() => {}); }));
+      d.append(t, r);
+    } else {
+      const r = el("div", "row");
+      r.append(button("Edit", "", () => { editing = n.id; memorySig = ""; refreshMemory().catch(() => {}); }),
+        button("Delete", "danger", async () => {
+          if (!confirmDelete("note-" + n.id)) return;
+          await api("/api/memory/" + enc(n.id), "DELETE").catch(e => showError(e.message));
+          memorySig = ""; refreshMemory().catch(() => {});
+        }));
+      d.append(el("div", "text", n.text), el("span", "muted", (SOURCE_TEXT[n.source] || n.source) + " · " + when(n.updated_at)), r);
+    }
+    box.appendChild(d);
+  }
+  if (prefill) { input.focus(); $("lower").scrollTop = 0; }
+}
+refreshMemory().catch(() => {});
 
 // -- Dusk -----------------------------------------------------------------------------------
 // The page only asks Sunny; Sunny checks Dusk with its own token.
