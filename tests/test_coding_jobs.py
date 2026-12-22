@@ -465,4 +465,3 @@ def test_page_without_dusk_configured(env):
     c = page(env, jobs_on=False)
     assert c.get("/api/coding/jobs", headers=H).json() == {"jobs": [], "configured": False}
     assert c.post("/api/coding/jobs/x/cancel", headers=H).status_code == 404
-

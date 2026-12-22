@@ -555,4 +555,3 @@ def jobs_json(jobs: CodingJobs | None, task_id: str | None = None) -> list[dict[
 
 
 __all__ = ["CodingJobs", "build_coding_tools", "describe", "notice_text", "public", "jobs_json", "json", "Path"]
-
