@@ -77,6 +77,7 @@
   .cap { display:flex; justify-content:space-between; gap:12px; }
   .cap b { font-weight:600; }
   .cap .muted { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #viewer.chatting #stage { flex-basis:min(42%, 440px); }  /* a chat gets the room under a smaller picture */
   #lower { flex:1; min-height:0; overflow:auto; padding:14px; }
   .head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 14px; margin-bottom:8px; }
   .head > :first-child { flex:1 1 240px; }
@@ -133,6 +134,17 @@
   .msg.assistant { align-self:flex-start; background:var(--raised); border:1px solid var(--line); }
   .msg .who { display:block; margin-bottom:4px; font-size:13px; color:var(--muted); }
   .thinking { align-self:flex-start; color:var(--muted); }
+  .msgs { max-width:860px; }
+  .msg { padding:10px 14px; }
+  .brief { align-self:stretch; display:grid; gap:10px; padding:16px; border-radius:12px; background:var(--sun); color:var(--sun-ink); }
+  .brief h3 { font-size:17px; }
+  .brief textarea { width:100%; min-height:160px; max-height:340px; padding:10px 12px; resize:vertical; border:0; border-radius:8px;
+                    background:#ffe59a; color:var(--sun-ink); font-size:15px; line-height:1.45; }
+  .brief button { background:none; border:2px solid var(--sun-ink); }
+  .brief .go { background:var(--sun-ink); color:#fff; }
+  .brief :focus-visible { outline-color:var(--sun-ink); }
+  .brief.used { background:var(--raised); color:var(--fg); border:1px solid var(--line); white-space:pre-wrap; overflow-wrap:anywhere; }
+  .started { align-self:flex-start; display:flex; align-items:center; gap:10px; color:var(--ok); }
   .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 
   @media (max-width:1100px) { main { grid-template-columns:220px minmax(0,1fr) 300px; } }
@@ -274,8 +286,7 @@ function showLower(which) {
   $("detail").hidden = which !== "task";
   $("joblist").hidden = which !== "jobs";
   $("chatview").hidden = which !== "chat";
-  $("stage").hidden = which === "chat";  // a chat has nothing to show on Dawn or Dusk
-  $("tabs").parentElement.hidden = which === "chat";
+  $("viewer").classList.toggle("chatting", which === "chat");
 }
 for (const [id, label] of [["all", "All"], ...VIEWS]) {
   const b = button(label, "tab", () => show(id));
@@ -630,11 +641,45 @@ async function refreshChats() {
   }
 }
 
+let chatSig = "";
+const briefEdits = {};  // edits to a brief survive the page redrawing the chat
+
+function briefCard(id, m, open) {
+  if (!open) {
+    const d = el("div", "brief used");
+    d.append(el("span", "who muted", "Task brief · " + when(m.at)), document.createTextNode(m.text));
+    return d;
+  }
+  const d = el("div", "brief");
+  d.appendChild(el("h3", "", "Task brief: check it, then start"));
+  d.appendChild(el("p", "", "Sunny wrote this from the chat. Edit anything you like. The task gets this brief plus the chat as background, and runs with tools and your usual approvals."));
+  const box = el("textarea");
+  box.setAttribute("aria-label", "Task brief");
+  box.value = briefEdits[m.seq] ?? m.text;
+  box.addEventListener("input", () => { briefEdits[m.seq] = box.value; });
+  d.appendChild(box);
+  const row = el("div", "row");
+  const go = button("Start task", "go", async () => {
+    go.disabled = true;
+    try {
+      const { id: taskId } = await api("/api/chats/" + enc(id) + "/task", "POST", { brief: box.value });
+      delete briefEdits[m.seq];
+      pick(taskId);
+    } catch (e) { showError(e.message); go.disabled = false; }
+  });
+  row.appendChild(go);
+  d.appendChild(row);
+  return d;
+}
+
 async function refreshChat(jump) {
   if (lower !== "chat" || !chatId) return;
   const id = chatId;
   const { chat, messages } = await api("/api/chats/" + enc(id));
   if (id !== chatId) return;
+  const sig = JSON.stringify([id, chat.state, chat.detail, messages.length]);
+  if (!jump && sig === chatSig) return;
+  chatSig = sig;
   const scroller = $("lower");
   const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
   const box = $("chatview");
@@ -643,13 +688,12 @@ async function refreshChat(jump) {
   const name = el("div");
   name.append(el("h2", "", chat.title), el("span", "muted", "Chat · nothing runs here"));
   const row = el("div", "row");
-  const lastReply = [...messages].reverse().find(m => m.role === "assistant");
-  row.appendChild(button("Start a task from this", "", () => {
-    setMode("task");
-    prompt.value = lastReply ? lastReply.text : (messages.length ? messages[messages.length - 1].text : "");
-    fit(); prompt.focus();
-  }));
-  if (chat.state === "thinking") row.appendChild(button("Stop reply", "danger", () => post("/api/chats/" + enc(id) + "/stop")));
+  const busy = chat.state === "thinking" || chat.state === "drafting";
+  const make = button("Make this a task", "", () => post("/api/chats/" + enc(id) + "/brief"));
+  make.title = "Sunny writes a task brief from this chat for you to check. Nothing runs until you press Start task.";
+  make.disabled = busy || !messages.some(m => m.role === "assistant");
+  row.appendChild(make);
+  if (busy) row.appendChild(button("Stop reply", "danger", () => post("/api/chats/" + enc(id) + "/stop")));
   row.appendChild(button("Delete chat", "danger", async () => {
     if (!confirmDelete(id)) return;
     await api("/api/chats/" + enc(id), "DELETE").catch(e => showError(e.message));
@@ -658,15 +702,27 @@ async function refreshChat(jump) {
   head.append(name, row);
   box.appendChild(head);
   const list = el("div", "msgs");
-  for (const m of messages) {
+  // Only the newest brief with no task started after it can still be edited and started.
+  const lastBrief = messages.reduce((n, m, i) => m.role === "brief" ? i : (m.role === "task" ? -1 : n), -1);
+  messages.forEach((m, i) => {
+    if (m.role === "brief") { list.appendChild(briefCard(id, m, i === lastBrief)); return; }
+    if (m.role === "task") {
+      const d = el("div", "started");
+      d.append(el("span", "", "✓ Started a task from this chat"), button("Open task", "", () => pick(m.text)));
+      list.appendChild(d);
+      return;
+    }
     const d = el("div", "msg " + m.role);
     d.append(el("span", "who", (m.role === "user" ? "You" : "Sunny") + " · " + when(m.at)), document.createTextNode(m.text));
     list.appendChild(d);
-  }
+  });
   if (chat.state === "thinking") list.appendChild(el("p", "thinking", "Sunny is thinking…"));
-  if (chat.detail && chat.state !== "thinking") list.appendChild(el("p", chat.state === "idle" ? "muted" : "danger", chat.detail));
+  if (chat.state === "drafting") list.appendChild(el("p", "thinking", "Sunny is writing the task brief…"));
+  if (chat.detail && !busy) list.appendChild(el("p", chat.state === "idle" ? "muted" : "danger", chat.detail));
   box.appendChild(list);
-  if (jump || atEnd) scroller.scrollTop = scroller.scrollHeight;
+  const fresh = messages.length && messages[messages.length - 1].role === "brief" && list.querySelector(".brief textarea");
+  if (fresh) scroller.scrollTop = fresh.closest(".brief").offsetTop - scroller.offsetTop - 14;  // show the brief from its heading
+  else if (jump || atEnd) scroller.scrollTop = scroller.scrollHeight;
 }
 
 // Deleting asks twice on the button itself (no browser dialogs): first press arms it for 4 seconds.

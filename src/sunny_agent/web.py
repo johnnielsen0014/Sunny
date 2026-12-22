@@ -184,6 +184,33 @@ def create_app(
             return JSONResponse({"error": str(exc)}, status_code=409)
         return JSONResponse({"id": chat_id}, status_code=201)
 
+    async def chat_brief(request: Request) -> Response:
+        if chat is None:
+            return _no_chat()
+        try:
+            chat.draft_task(request.path_params["chat_id"])
+        except KeyError:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        except (ValueError, RuntimeError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        return JSONResponse({"drafting": True}, status_code=202)
+
+    async def chat_task(request: Request) -> Response:
+        """The owner pressed Start task under a brief: a normal task, with tools and approvals."""
+        if chat is None:
+            return _no_chat()
+        chat_id = request.path_params["chat_id"]
+        body = await _json(request)
+        try:
+            prompt = chat.task_prompt(chat_id, str(body.get("brief", "")))
+            task_id = runner.submit(prompt, Origin.USER)
+        except KeyError:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        except (ValueError, RuntimeError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        chat.task_started(chat_id, task_id)
+        return JSONResponse({"id": task_id}, status_code=201)
+
     async def chat_stop(request: Request) -> Response:
         if chat is None:
             return _no_chat()
@@ -295,6 +322,8 @@ def create_app(
         Route("/api/chats/{chat_id}", chat_delete, methods=["DELETE"]),
         Route("/api/chats/{chat_id}/messages", chat_send, methods=["POST"]),
         Route("/api/chats/{chat_id}/stop", chat_stop, methods=["POST"]),
+        Route("/api/chats/{chat_id}/brief", chat_brief, methods=["POST"]),
+        Route("/api/chats/{chat_id}/task", chat_task, methods=["POST"]),
         Route("/api/coding/jobs", coding_jobs, methods=["GET"]),
         Route("/api/coding/jobs/{job_id}/logs", coding_logs, methods=["GET"]),
         Route("/api/coding/jobs/{job_id}/cancel", coding_cancel, methods=["POST"]),

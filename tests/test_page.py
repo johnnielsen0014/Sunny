@@ -2,6 +2,7 @@
 (set SUNNY_TEST_CHROMIUM to a Chromium executable to run it)."""
 
 import asyncio
+import json
 import contextlib
 import os
 import threading
@@ -15,7 +16,7 @@ import uvicorn
 from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock
 
 from sunny_agent.approvals import ApprovalBroker
-from sunny_agent.chat import ChatService
+from sunny_agent.chat import BRIEF_REQUEST, ChatService
 from sunny_agent.coding import WorkerClient
 from sunny_agent.coding_jobs import CodingJobs
 from sunny_agent.dusk_status import DuskMonitor
@@ -59,7 +60,10 @@ class Talker:
     async def receive_response(self):
         yield SystemMessage("init", {"session_id": "chat-1", "apiKeySource": "none"})
         await asyncio.sleep(0.3)
-        text = "A <b>habit</b> tracker that nudges you at dusk.\n\nWant to sketch the screens?"
+        if self.prompt == BRIEF_REQUEST:
+            text = "Build a habit tracker page\n\nGoal: a page that nudges the owner at dusk."
+        else:
+            text = "A <b>habit</b> tracker that nudges you at dusk.\n\nWant to sketch the screens?"
         yield AssistantMessage([TextBlock(text)], "claude-sonnet-5-5")
         yield ResultMessage("success", 10, 5, False, 1, "chat-1", result="ok")
 
@@ -242,7 +246,7 @@ def test_no_sideways_scrolling(opened, width):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
-def test_chatting_runs_nothing(opened):
+def test_chatting_runs_nothing_until_the_owner_starts_the_brief(opened):
     sunny, page = opened
     page.click("#mode-chat")
     assert page.text_content("#send") == "Send"
@@ -252,8 +256,23 @@ def test_chatting_runs_nothing(opened):
     assert "A <b>habit</b> tracker" in reply  # shown as text, never as HTML
     assert page.locator(".msg.assistant b").count() == 0
     assert page.text_content("#chats").startswith("Ideas for a small app?")
+    assert page.is_visible("#stage")  # the chat sits under Dawn and Dusk, not over them
     assert sunny.store.list_tasks() == []
-    page.click("text=Start a task from this")
+
+    page.click("text=Make this a task")
+    brief = page.wait_for_selector(".brief textarea")
+    assert brief.input_value().startswith("Build a habit tracker page")
+    assert sunny.store.list_tasks() == []
+    brief.fill("Build a habit tracker page\n\nGoal: nudge me at 8 pm.")
+    page.click(".brief >> text=Start task")
+    page.wait_for_selector(".step")
+    [task] = sunny.store.list_tasks()
+    prompt = json.loads(next(e for e in sunny.store.events(task["id"]) if e["kind"] == "prompt")["data"])["text"]
+    assert prompt.startswith("Build a habit tracker page\n\nGoal: nudge me at 8 pm.")
+    assert "Owner: Ideas for a small app?" in prompt
+    assert BRIEF_REQUEST not in prompt
     assert page.text_content("#send") == "Start task"
-    assert "habit" in page.input_value("#prompt")
-    assert sunny.store.list_tasks() == []
+
+    page.click("#mode-chat")
+    page.wait_for_selector(".started")
+    assert page.locator(".brief textarea").count() == 0  # a used brief cannot start a second task

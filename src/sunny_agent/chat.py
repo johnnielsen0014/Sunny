@@ -71,11 +71,22 @@ CHAT_PROMPT = (
     "brainstorming new apps, improvements to Sunny, plans and questions. In chat mode you have no tools and "
     "cannot act: you cannot use Dawn's desktop, files or browser, and you cannot send work to Dusk. Never claim "
     "to have done, checked or started anything. When an idea is ready to act on, say so and suggest the owner "
-    "start a task from it (the page has a button for that), and offer a clear, complete task description. "
+    "press **Make this a task** (a button in the page), which turns this conversation into a task brief. "
     "Background: Sunny is the owner's assistant on Dawn, a Windows 11 Surface Book 2. Coding work goes to Dusk, "
     "an Ubuntu worker that opens draft pull requests on {repos}. Sunny never does banking. Be concise, ask a "
     "question when it helps, and be honest about uncertainty."
 )
+
+
+BRIEF_REQUEST = (
+    "The owner pressed Make this a task. Write the task for Sunny's task mode from this conversation. "
+    "Sunny will run it with tools (Dawn's desktop, files and browser, and coding jobs on Dusk) in a new session "
+    "that has not seen this chat, so make it complete and self-contained: the goal, the decisions and details agreed "
+    "here, the steps, the repository if it is coding work, and what done looks like. Do not add requirements that "
+    "were not discussed; if something is still open, list it under Open questions at the end. Start with a short "
+    "first line that names the task. Reply with only the task text."
+)
+MAX_CONTEXT_CHARS = 30_000
 
 
 def _now() -> str:
@@ -151,7 +162,7 @@ class ChatStore:
     def recover_after_restart(self) -> None:
         with self._connect() as db:
             db.execute("UPDATE chats SET state = 'idle', detail = 'Sunny restarted before the reply finished' "
-                       "WHERE state = 'thinking'")
+                       "WHERE state IN ('thinking', 'drafting')")
 
 
 def chat_options(settings: SessionSettings, repos: list[str] | None, resume: str | None) -> ClaudeAgentOptions:
@@ -209,16 +220,54 @@ class ChatService:
         if chat_id is None:
             chat_id = self.db.create(_title(text))
         else:
-            chat = self.db.get(chat_id)
-            if chat is None:
-                raise KeyError("No such chat")
-            if chat_id in self._running and not self._running[chat_id].done():
-                raise RuntimeError("Sunny is still replying in this chat")
+            self._ready(chat_id)
         self.db.add(chat_id, "user", text)
-        self.db.update(chat_id, state="thinking", detail=None)
-        self.store.log(None, "chat", data={"chat": chat_id})  # wakes the page's event stream
-        self._running[chat_id] = asyncio.get_running_loop().create_task(self._reply(chat_id, text))
+        self._begin(chat_id, text, "assistant", "thinking")
         return chat_id
+
+    def draft_task(self, chat_id: str) -> None:
+        """Ask Claude (still without tools) to write a task brief from the conversation. Nothing runs."""
+        if self.stop.is_set():
+            raise RuntimeError("Emergency stop is active; resume before chatting")
+        chat = self._ready(chat_id)
+        if not chat.get("session_id") or not any(m["role"] == "assistant" for m in self.db.messages(chat_id)):
+            raise ValueError("Chat about the idea first, then make it a task")
+        self._begin(chat_id, BRIEF_REQUEST, "brief", "drafting")
+
+    def task_prompt(self, chat_id: str, brief: str) -> str:
+        """The prompt a task started from this chat gets: the owner's (edited) brief, then the chat as background."""
+        brief = brief.strip()
+        if not brief:
+            raise ValueError("The task is empty")
+        if len(brief) > MAX_MESSAGE_CHARS:
+            raise ValueError("The task is too long")
+        chat = self.db.get(chat_id)
+        if chat is None:
+            raise KeyError("No such chat")
+        lines = [("Owner" if m["role"] == "user" else "Sunny") + ": " + m["text"]
+                 for m in self.db.messages(chat_id) if m["role"] in ("user", "assistant")]
+        context = "\n\n".join(lines)
+        if len(context) > MAX_CONTEXT_CHARS:
+            context = "[earlier messages left out]\n\n" + context[-MAX_CONTEXT_CHARS:]
+        return (f"{brief}\n\n---\nBackground: the chat \"{chat['title']}\" this task came from. It is for reference "
+                f"only; the task above is what to do.\n\n{context}")
+
+    def task_started(self, chat_id: str, task_id: str) -> None:
+        self.db.add(chat_id, "task", task_id)
+        self.store.log(None, "chat", data={"chat": chat_id})
+
+    def _ready(self, chat_id: str) -> dict[str, Any]:
+        chat = self.db.get(chat_id)
+        if chat is None:
+            raise KeyError("No such chat")
+        if self.busy(chat_id):
+            raise RuntimeError("Sunny is still replying in this chat")
+        return chat
+
+    def _begin(self, chat_id: str, text: str, role: str, state: str) -> None:
+        self.db.update(chat_id, state=state, detail=None)
+        self.store.log(None, "chat", data={"chat": chat_id})  # wakes the page's event stream
+        self._running[chat_id] = asyncio.get_running_loop().create_task(self._reply(chat_id, text, role))
 
     def cancel(self, chat_id: str) -> bool:
         t = self._running.get(chat_id)
@@ -240,7 +289,7 @@ class ChatService:
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
 
-    async def _reply(self, chat_id: str, text: str) -> None:
+    async def _reply(self, chat_id: str, text: str, role: str = "assistant") -> None:
         chat = self.db.get(chat_id) or {}
         state, detail = "idle", None
         try:
@@ -248,7 +297,7 @@ class ChatService:
             if session_id:
                 self.db.update(chat_id, session_id=session_id)
             if reply:
-                self.db.add(chat_id, "assistant", reply)
+                self.db.add(chat_id, role, reply)
         except asyncio.CancelledError:
             state, detail = "idle", "Reply stopped"
         except Exception as exc:  # noqa: BLE001 - a chat failure never affects anything else
