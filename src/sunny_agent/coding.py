@@ -8,7 +8,9 @@ read from Windows Credential Manager when needed and never logged.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import ssl
 from pathlib import Path
 from typing import Any, Callable
@@ -72,6 +74,42 @@ class WorkerClient:
             raise RuntimeError(f"Worker refused ({r.status_code}): {data.get('error', r.text[:200])}")
         return data
 
+    async def health(self, timeout: float = 3.0) -> str:
+        """Authenticated GET /health. Returns one fixed status word (see dusk_status.STATUSES), never raises.
+
+        Starts no Claude session, submits nothing and does not touch GitHub: the worker's
+        /health route only answers {"ok": true} once its token and source-IP checks pass.
+        """
+        try:
+            tok = await asyncio.to_thread(self.token)  # Credential Manager can be slow; keep the event loop free
+        except Exception:  # noqa: BLE001 - a broken keyring means we cannot authenticate
+            return "credentials"
+        if not tok:
+            return "credentials"
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.base_url, verify=self.verify, timeout=httpx.Timeout(timeout), transport=self.transport,
+                follow_redirects=False,
+            ) as client:
+                r = await client.get("/health", headers={"Authorization": f"Bearer {tok}"})
+        except httpx.TimeoutException:
+            return "unreachable"
+        except httpx.TransportError as exc:
+            return "certificate" if _is_tls_failure(exc) else "unreachable"
+        except Exception:  # noqa: BLE001
+            return "unknown"
+        if r.status_code == 401:
+            return "credentials"
+        if r.status_code == 403:
+            return "forbidden"
+        if r.status_code != 200:
+            return "unknown"
+        try:
+            body = json.loads(r.content[:4096])
+        except ValueError:
+            return "unknown"
+        return "online" if isinstance(body, dict) and body.get("ok") is True else "unknown"
+
     async def submit(self, repo: str, base_branch: str, instructions: str) -> dict[str, Any]:
         body = {"idempotency_key": idempotency_key(repo, base_branch, instructions), "repo": repo,
                 "base_branch": base_branch, "instructions": instructions}
@@ -88,6 +126,42 @@ class WorkerClient:
 
     async def cancel(self, job_id: str) -> dict[str, Any]:
         return await self._request("POST", f"/jobs/{job_id}/cancel")
+
+
+def worker_from_config(
+    worker: dict[str, Any], token_reader: Callable[[str, str], str | None] | None = None
+) -> tuple[WorkerClient | None, str]:
+    """Build the worker client from the [worker] config section.
+
+    Returns (client, "ok"), or (None, "not_configured" | "certificate"). A missing or broken
+    worker never stops Sunny from starting; the header simply shows why Dusk is unavailable.
+    """
+    reader = token_reader or credential_manager_token
+    url = str(worker.get("url", "")).strip()
+    cert_name = str(worker.get("tls_cert_file", "")).strip()
+    if not url or not cert_name:
+        return None, "not_configured"
+    cert = Path(cert_name)
+    if not cert.is_file():
+        return None, "not_configured"
+    try:
+        ctx = pinned_context(cert)
+    except (OSError, ssl.SSLError, ValueError):
+        return None, "certificate"
+    service, _, name = str(worker.get("token_credential", "sunny/worker-token")).partition("/")
+    return WorkerClient(url, lambda: reader(service, name or "worker-token"), ctx), "ok"
+
+
+def _is_tls_failure(exc: BaseException) -> bool:
+    seen: set[int] = set()
+    e: BaseException | None = exc
+    while e is not None and id(e) not in seen:
+        if isinstance(e, ssl.SSLError):
+            return True
+        seen.add(id(e))
+        e = e.__cause__ or e.__context__
+    text = str(exc).upper()
+    return "CERTIFICATE_VERIFY_FAILED" in text or "SSL" in text and "CERTIFICATE" in text
 
 
 def _text(t: str) -> dict[str, Any]:

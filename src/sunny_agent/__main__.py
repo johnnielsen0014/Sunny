@@ -16,8 +16,9 @@ from sunny_common.claude_auth import scrub_environment
 
 from .approvals import ApprovalBroker
 from .coding import SPECS as CODING_SPECS
-from .coding import WorkerClient, build_coding_tools, credential_manager_token, pinned_context
+from .coding import build_coding_tools, worker_from_config
 from .config import load
+from .dusk_status import DuskMonitor
 from .doctor import report, run_checks
 from .logsetup import setup_logging
 from .permissions import SDK_SERVER, PermissionBridge
@@ -68,14 +69,22 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     specs = {**SPECS, **BROWSER_SPECS}
     coding_tools = []
     worker = cfg.raw.get("worker", {})
-    cert = Path(worker.get("tls_cert_file", ""))
-    if worker.get("url") and cert.is_file():
-        service, _, name = worker.get("token_credential", "sunny/worker-token").partition("/")
-        client = WorkerClient(worker["url"], lambda: credential_manager_token(service, name), pinned_context(cert))
+    client, worker_state = worker_from_config(worker)
+    if client is not None:
         coding_tools = build_coding_tools(client, stop, list(worker.get("repos", [])))
         specs.update(CODING_SPECS)
+        dusk = DuskMonitor(client.health)
+    elif worker_state == "certificate":
+        log.warning("The worker certificate file could not be loaded; coding tools are off")
+        print("The worker certificate (worker.tls_cert_file) could not be loaded; coding tools are off")
+
+        async def bad_cert() -> str:
+            return "certificate"
+
+        dusk = DuskMonitor(bad_cert)
     else:
         print("Coding worker not configured (worker.url / worker.tls_cert_file); coding tools are off")
+        dusk = DuskMonitor(None)
     gate = PolicyGate(policy, specs, stop)
     broker = ApprovalBroker()
     bridge = PermissionBridge(gate, broker, store)
@@ -103,7 +112,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         return await run_task(prompt, task_id, store, options, settings)
 
     runner = TaskRunner(store, broker, stop, execute)
-    app = create_app(store, broker, stop, runner)
+    app = create_app(store, broker, stop, runner, dusk=dusk)
     server = uvicorn.Server(uvicorn.Config(app, host=cfg.ui_bind, port=cfg.ui_port, log_level="warning"))
     servers = [server]
     mira = cfg.raw.get("mira_listener", {})
@@ -123,6 +132,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
     else:
         print("Mira listener is off (mira_listener.enabled or its certificate is missing)")
     watcher = asyncio.create_task(watch_stop_file(stop, runner))
+    dusk_loop = asyncio.create_task(dusk.run())
     url = f"http://127.0.0.1:{cfg.ui_port}/"
     print(f"Sunny is running at {url} (log: {log_path})")
     if open_browser:
@@ -131,8 +141,12 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         await asyncio.gather(*(s.serve() for s in servers))
     finally:
         watcher.cancel()
+        dusk_loop.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await watcher
+        with contextlib.suppress(asyncio.CancelledError):
+            await dusk_loop
+        await dusk.stop()
 
 
 def main(argv: list[str] | None = None) -> int:
