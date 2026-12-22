@@ -38,14 +38,44 @@ $Stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 function Say($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 function Warn($msg) { Write-Host "!!  $msg" -ForegroundColor Yellow }
 
-function Stop-Sunny {
-    $procs = Get-CimInstance Win32_Process -Filter "name='python.exe' OR name='pythonw.exe'" |
-        Where-Object { $_.CommandLine -match "sunny_agent" }
-    foreach ($p in $procs) {
-        Say "Stopping process $($p.ProcessId)"
-        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+function Get-HeldBy {
+    # Anything running from the install folder keeps it locked: Sunny's Python, and the helpers it starts
+    # (the Claude program bundled in .venv for every chat and task, Playwright's driver).
+    $prefix = (Join-Path $Root "").ToLowerInvariant()
+    Get-CimInstance Win32_Process | Where-Object {
+        ($_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($prefix)) -or
+        ($_.CommandLine -and $_.CommandLine -match "sunny_agent" -and $_.Name -match '^pythonw?\.exe$')
     }
-    if ($procs) { Start-Sleep -Seconds 2 }
+}
+
+function Stop-Sunny {
+    $procs = @(Get-HeldBy)
+    foreach ($p in $procs) {
+        Say "Stopping $($p.Name) (process $($p.ProcessId))"
+        # /T also ends the programs it started (Claude, the browser driver), which outlive a plain Stop-Process.
+        & taskkill.exe /PID $p.ProcessId /T /F 2>&1 | Out-Null
+    }
+    if (-not $procs) { return }
+    for ($i = 0; $i -lt 15 -and @(Get-HeldBy).Count; $i++) { Start-Sleep -Seconds 1 }
+    $left = @(Get-HeldBy)
+    foreach ($p in $left) { Warn "Still running from $Root : $($p.Name) (process $($p.ProcessId))" }
+}
+
+function Rename-Install($from, $to) {
+    # Windows refuses to rename a folder while any program has a file open in it. Antivirus scans and
+    # just-stopped programs let go within seconds, so try for a while before giving up.
+    for ($i = 1; $i -le 10; $i++) {
+        try { Rename-Item $from $to -ErrorAction Stop; return }
+        catch {
+            if ($i -eq 3) { Stop-Sunny }
+            if ($i -eq 10) {
+                throw ("Could not move $from aside: a program still has a file open in it. Close any File Explorer, " +
+                       "terminal or editor window that is open in that folder, then run the update again.")
+            }
+            Say "The folder is still in use; trying again ($i of 10)"
+            Start-Sleep -Seconds 2
+        }
+    }
 }
 
 function Get-Workspace($configFile) {
@@ -147,7 +177,7 @@ if ($Rollback) {
     $latest = Get-Backups | Select-Object -First 1
     if (-not $latest) { throw "No backup found next to $Root" }
     Stop-Sunny
-    if (Test-Path $Root) { Rename-Item $Root "$Name-failed-$Stamp" }
+    if (Test-Path $Root) { Rename-Install $Root "$Name-failed-$Stamp" }
     Rename-Item $latest.FullName $Name
     Say "Rolled back to $($latest.Name)"
     $dbBackup = Join-Path $Root "_update-backup\db"
@@ -172,7 +202,13 @@ if (-not (Test-Path (Join-Path $src.FullName "pyproject.toml"))) { throw "The do
 $backup = $null
 if (Test-Path $Root) {
     $backup = Join-Path $Parent "$Name-backup-$Stamp"
-    Rename-Item $Root (Split-Path $backup -Leaf)
+    try { Rename-Install $Root (Split-Path $backup -Leaf) }
+    catch {
+        Warn "Update stopped before changing anything: $($_.Exception.Message)"
+        Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not $NoStart) { Start-Sunny }
+        return  # not exit: when run through iex, exit would close your PowerShell window
+    }
     Say "Previous install kept at $backup"
     $ws = Get-Workspace (Join-Path $backup "config.toml")
     $db = Join-Path $ws "tasks"
