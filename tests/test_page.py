@@ -61,7 +61,9 @@ class Talker:
     async def receive_response(self):
         yield SystemMessage("init", {"session_id": "chat-1", "apiKeySource": "none"})
         await asyncio.sleep(0.3)
-        if self.prompt == BRIEF_REQUEST:
+        if self.prompt.startswith('Chat "'):  # the background summary
+            text = json.dumps({"summary": "Talked about a habit tracker.", "facts": ["Owner wants reminders at dusk"]})
+        elif self.prompt == BRIEF_REQUEST:
             text = "Build a habit tracker page\n\nGoal: a page that nudges the owner at dusk."
         else:
             text = "A <b>habit</b> tracker that nudges you at dusk.\n\nWant to sketch the screens?"
@@ -89,7 +91,7 @@ class Sunny:
         self.runner = TaskRunner(self.store, self.broker, self.stop, self.execute)
         self.memory = MemoryStore(self.store)
         self.chat = ChatService(self.store, self.stop, SessionSettings(model="m", workspace=str(tmp_path)),
-                                client_factory=Talker)
+                                client_factory=Talker, suggest=self.memory.suggest)
 
     async def tool(self, task_id, origin, name, args):
         self.store.log(task_id, "tool_use", tool="mcp__sunny__" + name, data={"input": args})
@@ -308,11 +310,11 @@ def test_memory_from_the_page_and_from_a_chat(opened):
     page.click("#memoryview >> text=Remember this")
     page.wait_for_selector(".note >> text=Idea: habit tracker that nudges at dusk")
     assert sunny.memory.list()[0]["source"] == "chat"
-    assert page.text_content("#memorycount") == "2 notes kept"
+    assert page.text_content("#memorycount").startswith("2 notes kept")
 
-    page.click(".note >> nth=1 >> text=Delete")
-    page.click(".note >> nth=1 >> text=Delete")
-    expect(page.locator(".note")).to_have_count(1)
+    page.click(".note:not(.suggested) >> nth=1 >> text=Delete")
+    page.click(".note:not(.suggested) >> nth=1 >> text=Delete")
+    expect(page.locator(".note:not(.suggested)")).to_have_count(1)
     assert len(sunny.memory.list()) == 1
 
 
@@ -359,3 +361,21 @@ def test_chat_width_can_be_dragged_and_is_kept(opened):
     page.mouse.move(0, 0)
     page.locator("#chatview .grip").dblclick()
     assert page.locator("#chatview").bounding_box()["width"] > 700  # back to the default
+
+
+def test_chat_summary_suggests_a_note_that_is_kept_with_one_click(opened):
+    from playwright.sync_api import expect
+
+    sunny, page = opened
+    page.click("#mode-chat")
+    start(page, "Ideas for a small app?")
+    page.wait_for_selector(".msg.assistant")
+    expect(page.locator("#memorycount")).to_contain_text("1 suggestion")
+    [chat] = sunny.chat.db.list()
+    assert sunny.chat.db.get(chat["id"])["summary"] == "Talked about a habit tracker."
+    assert sunny.memory.list() == []  # not used until kept
+    page.click("#memorybtn")
+    page.click(".suggestions button:text-is('Keep')")
+    page.wait_for_selector(".note:not(.suggested) >> text=Owner wants reminders at dusk")
+    assert [n["text"] for n in sunny.memory.list()] == ["Owner wants reminders at dusk"]
+    expect(page.locator("#memorycount")).to_have_text("1 note kept")
