@@ -20,6 +20,8 @@ jobs:
       - name: Install
         run: python -m pip install -e ".[test]"
       - name: Run tests
+        env:
+          SUNNY_REAL_EMBEDDINGS: "1"  # also downloads and runs the real local embedding model
         run: python -m pytest -q
 
   updater:
@@ -42,7 +44,7 @@ jobs:
           if (-not (Select-String "$env:RUNNER_TEMP\sunny\config.toml" -Pattern "local-marker" -Quiet)) { throw "config.toml was not kept" }
           if (-not (Select-String "$env:RUNNER_TEMP\sunny\config.toml" -Pattern "^\[worker\]" -Quiet)) { throw "no [worker] section" }
           if (@(Get-ChildItem $env:RUNNER_TEMP -Directory -Filter "sunny-backup-*").Count -lt 1) { throw "no backup made" }
-          & "$env:RUNNER_TEMP\sunny\.venv\Scripts\python.exe" -c "import sunny_agent.dusk_status, sunny_agent.doctor"
+          & "$env:RUNNER_TEMP\sunny\.venv\Scripts\python.exe" -c "import sunny_agent.dusk_status, sunny_agent.doctor, sunny_agent.vault, fastembed, numpy"
           if ($LASTEXITCODE -ne 0) { throw "new install does not import" }
       - name: Update again with no py launcher and a fake Store python first on PATH
         shell: powershell
