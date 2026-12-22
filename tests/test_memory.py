@@ -107,10 +107,16 @@ def test_tools(mem):
     assert asyncio.run(tools["memory_save"].handler({"text": "x"}))["is_error"]
 
 
-def test_saving_always_needs_approval(tmp_path):
+def test_saving_needs_no_approval_for_owner(tmp_path):
     gate = PolicyGate(PolicyConfig(workspace=str(tmp_path)), SPECS, StopFlag(tmp_path / "STOP"))
-    assert gate.evaluate(ToolCall("memory.save", {"text": "x"}, Origin.USER, "t")).verdict is Verdict.ASK
+    assert not SPECS["memory.save"].always_ask
+    assert gate.evaluate(ToolCall("memory.save", {"text": "x"}, Origin.USER, "t")).verdict is Verdict.ALLOW
+    # Mira-requested actions beyond reading still need approval, and the emergency stop still denies.
     assert gate.evaluate(ToolCall("memory.save", {"text": "x"}, Origin.MIRA, "t")).verdict is Verdict.ASK
+    stop = StopFlag(tmp_path / "STOP2")
+    stop.set("test")
+    stopped = PolicyGate(PolicyConfig(workspace=str(tmp_path)), SPECS, stop)
+    assert stopped.evaluate(ToolCall("memory.save", {"text": "x"}, Origin.USER, "t")).verdict is Verdict.DENY
     assert gate.evaluate(ToolCall("memory.search", {"query": "x"}, Origin.USER, "t")).verdict is Verdict.ALLOW
 
 

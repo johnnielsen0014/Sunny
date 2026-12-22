@@ -810,7 +810,7 @@ function confirmDelete(id) {
 refreshChats().catch(() => {});
 
 // -- memory: notes Sunny keeps for every chat and task ---------------------------------------
-const SOURCE_TEXT = { owner: "Added by you", chat: "Saved by you from a chat", task: "Saved by a task, approved by you" };
+const SOURCE_TEXT = { owner: "Added by you", chat: "Saved by you from a chat", task: "Saved by a task" };
 let memoryFrom = null;   // the chat a note being added came from
 let editing = null;      // the note being edited
 let memorySig = "";
