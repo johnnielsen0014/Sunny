@@ -116,13 +116,27 @@ Run this as Administrator and paste the output into the thread:
 
 ## 8. Try Sunny (as sunny-op)
 
-This first version has the page, approvals and emergency stop, but no desktop tools yet (those come in M4), so Claude can only chat.
+Sunny has the page, approvals, emergency stop, and desktop and file tools.
 
 Get the code and install it:
 
 ```powershell
 git clone https://github.com/johnnielsen0014/sunny.git $HOME\sunny; cd $HOME\sunny; py -3.12 -m venv .venv; .\.venv\Scripts\python -m pip install -e .; Copy-Item config.example.toml config.toml
 ```
+
+To update an existing copy later:
+
+```powershell
+cd $HOME\sunny; git pull; .\.venv\Scripts\python -m pip install -e .
+```
+
+Check that the desktop tools work on this machine. Each line says OK or FAIL, and why:
+
+```powershell
+cd $HOME\sunny; .\.venv\Scripts\python -m sunny_agent.doctor
+```
+
+Sunny runs the same check at startup. Its log is `C:\AI-Workspace\logs\sunny.log`; send that file (it has credentials removed) with any fault report.
 
 Start the emergency stop watchdog in its own window:
 

@@ -53,3 +53,7 @@ Each decision records what was chosen and why. Dates are when the owner confirme
 **Decision:** A Windows test VM on Womp (Hyper-V, VLAN 30) runs a small Sunny "hands" service. It exposes the same desktop tools the Surface has (UI Automation, keyboard, mouse, screenshots) to Sunny on the Surface over HTTPS with a pinned certificate and token, like the worker on Dusk. Every action still passes Sunny's policy gate on the Surface. Remote Desktop to the VM is for the owner to watch.
 **Reason:** Inside a Remote Desktop window Sunny can see only pixels, not buttons and fields, which is slower and uses more of the plan. A service inside the VM gives Sunny real structure. The VM can be rolled back to a checkpoint, so it is a safe place to try risky changes.
 **Constraint:** Womp is production. Sunny gets no control of Womp or Hyper-V; only the owner creates, starts and restores the VM. Womp itself stays on the home LAN.
+
+## ADR-015: Desktop backend without pywin32 (2026-12-22)
+**Decision:** The Windows desktop backend uses plain Windows calls through ctypes (SendInput, EnumWindows), mss for screenshots and the `uiautomation` package (comtypes) for UI Automation. pywinauto and pywin32 are no longer used. A preflight (`python -m sunny_agent.doctor`) runs at startup, a failed desktop backend gives a clear error on desktop tools only, and logs go to `C:\AI-Workspace\logs\sunny.log` with credentials removed.
+**Reason:** On the Surface (Windows build 26300), pywinauto failed to load pywin32's `win32ui` DLL, which broke `desktop_screenshot` and `window_list`.

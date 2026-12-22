@@ -6,7 +6,7 @@ from PIL import Image
 
 from sunny_agent.permissions import sunny_tool_name
 from sunny_agent.stopflag import StopFlag
-from sunny_agent.tools.backend import Screenshot, downscale_png, escape_send_keys, pywinauto_combo
+from sunny_agent.tools.backend import ALLOWED_KEYS, VK, Screenshot, downscale_png, key_sequence
 from sunny_agent.tools.files import FileTools
 from sunny_agent.tools.registry import SPECS, UNTRUSTED, DesktopThread, build_tools
 
@@ -138,11 +138,15 @@ def test_binary_files_are_not_read(kit):
     assert call(tools, "fs_read", path=str(b)).get("is_error")
 
 
-def test_key_and_text_helpers():
-    assert pywinauto_combo(["ctrl", "s"]) == "^s"
-    assert pywinauto_combo(["ctrl", "shift", "esc"]) == "^+{ESC}"
-    assert pywinauto_combo(["enter"]) == "{ENTER}"
-    assert escape_send_keys("a+b {x}\n") == "a{+}b {{}x{}}{ENTER}"
+def test_key_sequence_presses_modifiers_first_and_releases_in_reverse():
+    assert key_sequence(["s", "ctrl"]) == [("ctrl", True), ("s", True), ("s", False), ("ctrl", False)]
+    assert key_sequence(["shift", "ctrl", "esc"]) == [
+        ("ctrl", True), ("shift", True), ("esc", True), ("esc", False), ("shift", False), ("ctrl", False)]
+
+
+def test_every_allowed_key_has_a_virtual_key_code():
+    assert ALLOWED_KEYS <= set(VK)
+    assert VK["f1"] == 0x70 and VK["f12"] == 0x7B and VK["a"] == 0x41 and VK["0"] == 0x30
 
 
 def test_downscale_keeps_aspect_and_reports_scale():
@@ -150,3 +154,22 @@ def test_downscale_keeps_aspect_and_reports_scale():
     shot = downscale_png(raw, (2560, 1440), 1280)
     assert (shot.width, shot.height) == (1280, 720)
     assert shot.scale == 2.0
+
+
+def test_desktop_failure_is_a_clear_per_tool_error(tmp_path):
+    from sunny_agent.stopflag import StopFlag
+    from sunny_agent.tools.files import FileTools
+    from sunny_agent.tools.registry import DesktopThread, build_tools
+
+    def broken():
+        raise ImportError("DLL load failed while importing win32ui")
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.txt").write_text("hi")
+    tools = {t.name: t for t in build_tools(DesktopThread(broken), FileTools(ws), StopFlag(tmp_path / "STOP"), tmp_path / "shots")}
+    shot = call(tools, "desktop_screenshot")
+    assert shot["is_error"]
+    text = shot["content"][0]["text"]
+    assert "could not start" in text and "win32ui" in text and "sunny_agent.doctor" in text
+    assert not call(tools, "fs_read", path=str(ws / "a.txt")).get("is_error")
