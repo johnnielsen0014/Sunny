@@ -329,3 +329,33 @@ def test_make_this_a_task_stays_in_view_in_a_long_chat(opened):
     page.wait_for_selector("text=Message 29")
     expect(page.locator("#chatview > .head >> text=Make this a task")).to_be_in_viewport()
     expect(page.locator(".msgs .next >> text=Make this a task")).to_be_in_viewport()
+
+
+def test_chat_width_can_be_dragged_and_is_kept(opened):
+    sunny, page = opened
+    cid = sunny.chat.db.create("Width check")
+    sunny.chat.db.add(cid, "user", "hello")
+    page.reload()
+    page.click("#chats >> text=Width check")
+    page.wait_for_selector("#chatview .grip")
+    box = page.locator("#chatview").bounding_box()
+    grip = page.locator("#chatview .grip").bounding_box()
+    lower = page.locator("#lower").bounding_box()
+    y = lower["y"] + lower["height"] / 2  # the part of the bar that is on screen
+    hit = page.evaluate("(p) => document.elementFromPoint(p[0], p[1]).className", [grip["x"] + 6, y])
+    assert hit == "grip"  # not hidden under the scroll bar
+    page.mouse.move(grip["x"] + 6, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 450 - (box["x"] + box["width"] - grip["x"] - 6), y, steps=5)
+    page.mouse.up()
+    assert abs(page.locator("#chatview").bounding_box()["width"] - 450) < 3
+    page.focus("#chatview .grip")
+    page.keyboard.press("ArrowRight")
+    assert abs(page.locator("#chatview").bounding_box()["width"] - 490) < 3
+    page.reload()
+    page.click("#chats >> text=Width check")
+    page.wait_for_selector("#chatview .grip")
+    assert abs(page.locator("#chatview").bounding_box()["width"] - 490) < 3  # remembered
+    page.mouse.move(0, 0)
+    page.locator("#chatview .grip").dblclick()
+    assert page.locator("#chatview").bounding_box()["width"] > 700  # back to the default

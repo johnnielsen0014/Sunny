@@ -127,7 +127,12 @@
   nav .sub { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:14px 14px 6px; border-top:1px solid var(--line); margin-top:8px; }
   nav .sub h2 { padding:0; }
   nav .sub button { min-height:34px; padding:0 12px; font-size:14px; }
-  #chatview { display:flex; flex-direction:column; gap:12px; }
+  #chatview { position:relative; display:flex; flex-direction:column; gap:12px; width:780px; max-width:100%; min-height:100%; padding-right:16px; }
+  /* Drag the bar on the chat's right edge to make it narrower or wider (arrow keys work too). */
+  .grip { position:absolute; top:0; bottom:0; right:0; width:12px; min-height:0; padding:0; border:0; border-radius:0;
+          background:none; cursor:col-resize; touch-action:none; }
+  .grip::after { content:""; position:absolute; top:0; bottom:0; left:5px; width:2px; background:var(--edge); }
+  .grip:hover::after, .grip:focus-visible::after, .grip.dragging::after { background:var(--cyan); }
   /* The chat's title and buttons stay in view however long the chat gets. */
   #chatview > .head { position:sticky; top:-14px; z-index:2; margin:-14px 0 0; padding:14px 0 10px; background:var(--panel); border-bottom:1px solid var(--line); }
   .msgs .next { align-self:flex-start; display:flex; gap:10px; }
@@ -137,7 +142,7 @@
   .msg.assistant { align-self:flex-start; background:var(--raised); border:1px solid var(--line); }
   .msg .who { display:block; margin-bottom:4px; font-size:13px; color:var(--muted); }
   .thinking { align-self:flex-start; color:var(--muted); }
-  .msgs { max-width:860px; }
+  .msgs .msg { max-width:92%; }
   .msg { padding:10px 14px; }
   .brief { align-self:stretch; display:grid; gap:10px; padding:16px; border-radius:12px; background:var(--sun); color:var(--sun-ink); }
   .brief h3 { font-size:17px; }
@@ -631,7 +636,7 @@ function newChat() {
   setMode("chat");
   showLower("chat");
   const box = $("chatview");
-  box.replaceChildren(el("h2", "", "New chat"),
+  box.replaceChildren(grip, el("h2", "", "New chat"),
     el("p", "muted", "Bounce ideas around for new apps or improvements. Sunny only talks here: it uses no tools and changes nothing. When an idea is ready, start a task from it."));
   refreshChats().catch(() => {});
   prompt.focus();
@@ -704,7 +709,7 @@ async function refreshChat(jump) {
   const scroller = $("lower");
   const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
   const box = $("chatview");
-  box.replaceChildren();
+  box.replaceChildren(grip);
   const head = el("div", "head");
   const name = el("div");
   name.append(el("h2", "", chat.title), el("span", "muted", "Chat · nothing runs here"));
@@ -752,9 +757,46 @@ async function refreshChat(jump) {
   if (chat.detail && !busy) list.appendChild(el("p", chat.state === "idle" ? "muted" : "danger", chat.detail));
   box.appendChild(list);
   const fresh = messages.length && messages[messages.length - 1].role === "brief" && list.querySelector(".brief textarea");
-  if (fresh) scroller.scrollTop = fresh.closest(".brief").offsetTop - scroller.offsetTop - 14;  // show the brief from its heading
+  if (fresh) scroller.scrollTop += fresh.closest(".brief").getBoundingClientRect().top - scroller.getBoundingClientRect().top - 90;  // show the brief from its heading
   else if (jump || atEnd) scroller.scrollTop = scroller.scrollHeight;
 }
+
+// The chat's width: dragged with the bar on its right edge, kept for next time.
+const CHAT_MIN = 360;
+const grip = button("", "grip", () => {});
+grip.setAttribute("role", "separator");
+grip.setAttribute("aria-orientation", "vertical");
+grip.setAttribute("aria-label", "Chat width. Drag, or use the left and right arrow keys. Double-click to reset.");
+grip.title = "Drag to make the chat narrower or wider";
+function chatMax() { return Math.max(CHAT_MIN, $("lower").clientWidth - 28); }
+function setChatWidth(w, keep) {
+  w = Math.round(Math.min(Math.max(w, CHAT_MIN), chatMax()));
+  $("chatview").style.width = w + "px";
+  grip.setAttribute("aria-valuenow", String(w));
+  if (keep) { try { localStorage.setItem("sunny.chatWidth", String(w)); } catch {} }
+}
+grip.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  grip.setPointerCapture(e.pointerId);
+  grip.classList.add("dragging");
+  const startX = e.clientX, startW = $("chatview").getBoundingClientRect().width;
+  const move = ev => setChatWidth(startW + ev.clientX - startX, false);
+  const up = ev => {
+    grip.classList.remove("dragging");
+    grip.removeEventListener("pointermove", move);
+    grip.removeEventListener("pointerup", up);
+    if (Math.abs(ev.clientX - startX) > 2) setChatWidth(startW + ev.clientX - startX, true);  // a click is not a drag
+  };
+  grip.addEventListener("pointermove", move);
+  grip.addEventListener("pointerup", up);
+});
+grip.addEventListener("keydown", e => {
+  const w = $("chatview").getBoundingClientRect().width;
+  if (e.key === "ArrowLeft") { e.preventDefault(); setChatWidth(w - 40, true); }
+  if (e.key === "ArrowRight") { e.preventDefault(); setChatWidth(w + 40, true); }
+});
+grip.addEventListener("dblclick", () => { try { localStorage.removeItem("sunny.chatWidth"); } catch {} $("chatview").style.width = ""; });
+try { const saved = Number(localStorage.getItem("sunny.chatWidth")); if (saved) $("chatview").style.width = saved + "px"; } catch {}
 
 // Deleting asks twice on the button itself (no browser dialogs): first press arms it for 4 seconds.
 const armed = {};
