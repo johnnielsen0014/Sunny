@@ -127,7 +127,8 @@ def test_completion_is_detected_and_notified_once(env):
            result={"tests": {"ran": True, "passed": True}, "claude": {"summary": "Added search"}})
     run(jobs.reconcile())
     rec = jobs.db.get(j["job_id"])
-    assert rec["state"] == "completed" and rec["tests"] == "passed" and rec["summary"] == "Added search"
+    assert rec["state"] == "completed" and rec["tests"] == "passed"
+    assert "committed and pushed" in rec["summary"] and "Added search" not in rec["summary"]
     assert rec["finished_at"] and rec["notified"] == 1 and rec["acknowledged"] == 0
     run(jobs.reconcile())
     notices = [e for e in store.events("t1") if e["kind"] == "coding_notice"]
@@ -145,6 +146,58 @@ def test_restart_recovers_jobs_and_does_not_repeat_notices(env):
     run(again.reconcile())
     assert again.db.get(j["job_id"])["state"] == "completed"
     run(CodingJobs(jobs.client, store, stop, [REPO]).reconcile())
+    assert len([e for e in store.events("t1") if e["kind"] == "coding_notice"]) == 1
+
+
+@pytest.mark.parametrize("tests,expected", [
+    ({"ran": True, "passed": True}, "Passed"),
+    ({"ran": True, "passed": False}, "FAILED"),
+    ({"ran": False}, "Not run"),
+])
+def test_final_worker_result_replaces_outdated_claude_summary(env, tests, expected):
+    jobs, wstore, _, store, *_ = env
+    j = run(jobs.submit("t1", REPO, "Add troubleshooting"))
+    branch = f"sunny/{j['job_id']}"
+    stale = "I could not commit, push or open the PR. I ran no checks."
+    pr = "https://github.com/johnnielsen0014/sunny/pull/18"
+    finish(wstore, j["job_id"], branch=branch, pr_url=pr,
+           result={"tests": tests, "claude": {"summary": stale}})
+    run(jobs.reconcile())
+    rec = jobs.db.get(j["job_id"])
+    assert "committed and pushed" in rec["summary"]
+    assert branch in rec["summary"] and pr in rec["summary"]
+    assert f"Tests: {expected}" in rec["summary"]
+    assert stale not in rec["summary"]
+    notice = [e for e in store.events("t1") if e["kind"] == "coding_notice"][0]
+    assert stale not in notice["data"]
+    tools = {t.name: t for t in build_coding_tools(jobs, "t1")}
+    result = run(tools["coding_get_result"].handler({"job_id": j["job_id"]}))["content"][0]["text"]
+    assert stale not in result and branch in result and pr in result
+    listed = page(env).get("/api/coding/jobs", headers=H).json()["jobs"]
+    assert listed[0]["summary"] == rec["summary"]
+
+
+@pytest.mark.parametrize("state", [TaskState.FAILED, TaskState.CANCELLED, TaskState.USAGE_LIMIT_REACHED])
+def test_unsuccessful_final_result_uses_worker_detail(env, state):
+    jobs, wstore, *_ = env
+    j = run(jobs.submit("t1", REPO, "x"))
+    wstore.set_state(j["job_id"], TaskState.RUNNING)
+    wstore.set_state(j["job_id"], state, "Final worker outcome",
+                     result={"claude": {"summary": "Everything succeeded"}})
+    run(jobs.reconcile())
+    assert jobs.db.get(j["job_id"])["summary"] == "Final worker outcome"
+
+
+def test_upgrade_repairs_cached_summary_without_repeating_notification(env):
+    jobs, wstore, _, store, stop, *_ = env
+    j = run(jobs.submit("t1", REPO, "Add troubleshooting"))
+    finish(wstore, j["job_id"], branch="sunny/old", pr_url="https://github.com/johnnielsen0014/sunny/pull/18",
+           result={"tests": {"ran": True, "passed": True}})
+    run(jobs.reconcile())
+    jobs.db.update(j["job_id"], summary="I could not push or run tests")
+    again = CodingJobs(jobs.client, store, stop, [REPO])
+    assert "committed and pushed" in again.db.get(j["job_id"])["summary"]
+    run(again.reconcile())
     assert len([e for e in store.events("t1") if e["kind"] == "coding_notice"]) == 1
 
 
@@ -412,3 +465,4 @@ def test_page_without_dusk_configured(env):
     c = page(env, jobs_on=False)
     assert c.get("/api/coding/jobs", headers=H).json() == {"jobs": [], "configured": False}
     assert c.post("/api/coding/jobs/x/cancel", headers=H).status_code == 404
+

@@ -628,7 +628,7 @@ function jobCard(j, asNotice, tail) {
   if (j.cancel_note) about.appendChild(el("div", "muted", j.cancel_note));
   if (j.contact_error && !FINAL.includes(j.state)) about.appendChild(el("div", "muted", "Can't reach Dusk right now (" + j.contact_error + "). The job is kept and checked again automatically."));
   d.appendChild(about);
-  if (j.summary) d.append(el("div", "muted", "Dusk's summary (from the worker, not checked by Sunny):"), el("pre", "mono", j.summary));
+  if (j.summary) d.append(el("div", "muted", "Dusk's result (reported by the worker, not independently checked by Sunny):"), el("pre", "mono", j.summary));
 
   if (tail) {
     const t = el("pre", "mono tail");
@@ -736,3 +736,4 @@ refreshTasks().catch(e => showError(e.message));
 </script>
 </body>
 </html>
+
