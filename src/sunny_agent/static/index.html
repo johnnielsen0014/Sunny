@@ -396,6 +396,7 @@ const ACTIONS = {
   "coding.get_logs": () => "Reading a job's log on Dusk",
   "coding.list_tasks": () => "Listing the jobs on Dusk",
   "coding.cancel_task": () => "Asking Dusk to cancel a job",
+  "chat.read": () => "Reading one of your chats",
 };
 function toolName(sdk) { return String(sdk || "").replace(/^mcp__sunny__/, "").replace("_", "."); }
 function action(tool, args) {

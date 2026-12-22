@@ -107,7 +107,10 @@ def build_options(
     origin: Origin,
     task_id: str,
     resume: str | None = None,
+    context: str | None = None,
 ) -> ClaudeAgentOptions:
+    """context: Sunny's read-only status snapshot (awareness.py), added to the system prompt."""
+
     async def pre_tool_use(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
         result = await bridge.check(input_data["tool_name"], input_data.get("tool_input") or {}, origin, task_id)
         return {
@@ -130,7 +133,7 @@ def build_options(
         strict_mcp_config=True,
         setting_sources=[],
         skills=[],
-        system_prompt=system_prompt(settings.coding_repos),
+        system_prompt=system_prompt(settings.coding_repos) + (f"\n\n{context}" if context else ""),
         model=settings.model,
         cwd=settings.workspace,
         max_turns=settings.max_turns,

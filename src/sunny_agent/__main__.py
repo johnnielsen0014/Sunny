@@ -15,8 +15,10 @@ from claude_agent_sdk import create_sdk_mcp_server
 from sunny_common.claude_auth import scrub_environment
 
 from .approvals import ApprovalBroker
+from .awareness import SPECS as AWARENESS_SPECS
+from .awareness import Awareness, build_chat_tools
 from .coding import SPECS as CODING_SPECS
-from .chat import ChatService
+from .chat import ChatService, ChatStore
 from .coding import worker_from_config
 from .coding_jobs import CodingJobs, build_coding_tools
 from .config import load
@@ -69,7 +71,7 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         user_writable_roots=(str(home / "Downloads"), str(home / "AppData" / "Local" / "Temp"), str(home / "Desktop")),
         denied_domains=tuple(cfg.raw.get("browser", {}).get("denied_domains", [])),
     )
-    specs = {**SPECS, **BROWSER_SPECS}
+    specs = {**SPECS, **BROWSER_SPECS, **AWARENESS_SPECS}
     jobs: CodingJobs | None = None
     worker = cfg.raw.get("worker", {})
     client, worker_state = worker_from_config(worker)
@@ -108,16 +110,26 @@ async def serve(config_path: Path, open_browser: bool) -> None:
         Path(cfg.workspace) / "browser-profile", gate.url_denied, channel=browser_cfg.get("channel", "msedge")
     )
     tools += build_browser_tools(browser, stop)
+    tools += build_chat_tools(ChatStore(store))
 
     async def execute(task_id: str, prompt: str, origin: Origin, resume: str | None):
         # The coding tools are bound to this task, so every Dusk job is tracked against it.
         coding_tools = build_coding_tools(jobs, task_id) if jobs else []
         tool_server = create_sdk_mcp_server(SDK_SERVER, tools=tools + coding_tools)
-        options = build_options(settings, bridge, tool_server, origin, task_id, resume=resume)
+        try:
+            context = awareness.snapshot(task_id=task_id)
+        except Exception:  # noqa: BLE001 - a broken snapshot never stops a task
+            log.exception("Status snapshot failed")
+            context = None
+        options = build_options(settings, bridge, tool_server, origin, task_id, resume=resume, context=context)
         return await run_task(prompt, task_id, store, options, settings)
 
     runner = TaskRunner(store, broker, stop, execute)
-    chat = ChatService(store, stop, settings, repos=jobs.repos if jobs else None)
+    # Chat and task modes see each other through one read-only snapshot.
+    awareness = Awareness(store, stop, specs, dusk=dusk, jobs=jobs, broker=broker, running=runner.running_ids,
+                          desktop_checks=checks)
+    chat = ChatService(store, stop, settings, repos=jobs.repos if jobs else None,
+                       status=lambda chat_id: awareness.snapshot(chat_id=chat_id))
 
     def on_cancel(task_id: str | None):
         if task_id is None:  # emergency stop: stop chat replies and cancel Dusk jobs

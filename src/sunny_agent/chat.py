@@ -72,6 +72,9 @@ CHAT_PROMPT = (
     "cannot act: you cannot use Dawn's desktop, files or browser, and you cannot send work to Dusk. Never claim "
     "to have done, checked or started anything. When an idea is ready to act on, say so and suggest the owner "
     "press **Make this a task** (a button in the page), which turns this conversation into a task brief. "
+    "Each reply comes with a read-only snapshot of Sunny (tools, Dawn, Dusk, recent tasks, approvals, Dusk "
+    "jobs and other chats), so you can talk about what Sunny can do and what it is doing; it is a moment in "
+    "time, so say when something may have changed, and never present it as something you checked. "
     "Background: Sunny is the owner's assistant on Dawn, a Windows 11 Surface Book 2. Coding work goes to Dusk, "
     "an Ubuntu worker that opens draft pull requests on {repos}. Sunny never does banking. Be concise, ask a "
     "question when it helps, and be honest about uncertainty."
@@ -165,7 +168,8 @@ class ChatStore:
                        "WHERE state IN ('thinking', 'drafting')")
 
 
-def chat_options(settings: SessionSettings, repos: list[str] | None, resume: str | None) -> ClaudeAgentOptions:
+def chat_options(settings: SessionSettings, repos: list[str] | None, resume: str | None,
+                 context: str | None = None) -> ClaudeAgentOptions:
     """No tools, no MCP servers, no settings files; every tool request is refused in code."""
 
     async def deny_all(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
@@ -181,7 +185,8 @@ def chat_options(settings: SessionSettings, repos: list[str] | None, resume: str
         strict_mcp_config=True,
         setting_sources=[],
         skills=[],
-        system_prompt=CHAT_PROMPT.format(repos=", ".join(repos or []) or "the owner's allowed repositories"),
+        system_prompt=CHAT_PROMPT.format(repos=", ".join(repos or []) or "the owner's allowed repositories")
+        + (f"\n\n{context}" if context else ""),
         model=settings.model,
         cwd=settings.workspace,
         resume=resume,
@@ -198,7 +203,9 @@ class ChatService:
         settings: SessionSettings,
         repos: list[str] | None = None,
         client_factory: Callable[[ClaudeAgentOptions], Any] = ClaudeSDKClient,
+        status: Callable[[str], str] | None = None,
     ) -> None:
+        self.status = status  # Sunny's read-only snapshot for this chat (awareness.py)
         self.store = store
         self.db = ChatStore(store)
         self.db.recover_after_restart()
@@ -293,7 +300,7 @@ class ChatService:
         chat = self.db.get(chat_id) or {}
         state, detail = "idle", None
         try:
-            reply, session_id, state, detail = await self._ask(text, chat.get("session_id"))
+            reply, session_id, state, detail = await self._ask(text, chat.get("session_id"), self._context(chat_id))
             if session_id:
                 self.db.update(chat_id, session_id=session_id)
             if reply:
@@ -307,9 +314,18 @@ class ChatService:
             self.db.update(chat_id, state=state, detail=detail)
             self.store.log(None, "chat", data={"chat": chat_id})
 
-    async def _ask(self, text: str, resume: str | None) -> tuple[str, str | None, str, str | None]:
+    def _context(self, chat_id: str) -> str | None:
+        if self.status is None:
+            return None
+        try:
+            return self.status(chat_id)
+        except Exception:  # noqa: BLE001 - a broken snapshot never stops a reply
+            log.exception("Status snapshot failed")
+            return "<sunny_status>Sunny's status could not be read just now.</sunny_status>"
+
+    async def _ask(self, text: str, resume: str | None, context: str | None = None) -> tuple[str, str | None, str, str | None]:
         scrub_environment()
-        options = chat_options(self.settings, self.repos, resume)
+        options = chat_options(self.settings, self.repos, resume, context)
         texts: list[str] = []
         session_id: str | None = None
         login_checked = False
