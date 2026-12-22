@@ -120,3 +120,22 @@ systemctl is-active sunny-worker; sudo ufw status numbered; nmcli -t -f NAME,TYP
 To show the token when you set up the Surface: `sudo cat /etc/sunny-worker/credentials/worker-token`
 
 The last line should print `403`: the worker is up and refuses every machine except the Surface.
+
+## Troubleshooting
+
+The worker runs as the systemd unit `sunny-worker` (`sunny-worker.service`).
+
+Check whether it is running:
+
+```bash
+systemctl status sunny-worker --no-pager
+```
+
+View its logs from the journal:
+
+```bash
+sudo journalctl -u sunny-worker --no-pager -n 100   # last 100 lines
+sudo journalctl -u sunny-worker -f                  # follow live
+sudo journalctl -u sunny-worker --since "1 hour ago"
+sudo journalctl -u sunny-worker --since "2026-01-01 09:00" --until "2026-01-01 10:00"
+```
