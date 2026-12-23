@@ -66,7 +66,8 @@ def test_submit_status_result_end_to_end(worker, tmp_path):
     store.set_state(job_id, TaskState.COMPLETED, "Draft PR opened", pr_url="https://github.com/owner/demo/pull/7",
                     result={"tests": {"ran": True, "passed": True}, "claude": {"summary": "Fixed it"}})
     res = text(call(tools, "coding_get_result", job_id=job_id))
-    assert "pull/7" in res and "Tests: passed" in res and "UNTRUSTED" in res and "Fixed it" in res
+    assert "pull/7" in res and "Tests: passed" in res and "UNTRUSTED" in res
+    assert "committed and pushed" in res and "Fixed it" not in res
     assert job_id in text(call(tools, "coding_list_tasks"))
 
 

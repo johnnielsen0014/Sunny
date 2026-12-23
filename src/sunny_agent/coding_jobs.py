@@ -95,8 +95,24 @@ def tests_outcome(result: dict[str, Any] | None) -> str:
     return "passed" if tests.get("passed") else "failed"
 
 
-def summary_of(result: dict[str, Any] | None) -> str:
-    """The worker stores Claude's summary under result.claude.summary, or result.summary when nothing changed."""
+def summary_of(result: dict[str, Any] | None, *, state: str = "", branch: str | None = None,
+               pr_url: str | None = None, detail: str | None = None) -> str:
+    """Final worker facts supersede Claude's earlier, pre-publication commentary.
+
+    Older workers also return state, branch, PR and test results, so this does
+    not require a worker upgrade. Keep Claude's answer for no-change research
+    jobs, where there is no later publication result to report.
+    """
+    if state == "completed" and pr_url:
+        tests = {"passed": "Passed", "failed": "FAILED", "not_run": "Not run"}[tests_outcome(result)]
+        lines = ["The worker committed and pushed the changes and opened a draft pull request."]
+        if branch:
+            lines.append(f"Branch: {branch}")
+        lines.extend((f"Tests: {tests}", f"Draft pull request: {pr_url}",
+                      "Nothing has been merged or deployed."))
+        return "\n".join(lines)
+    if state in {"failed", "cancelled", "usage_limit_reached"}:
+        return str(detail or "")[:4000]
     if not isinstance(result, dict):
         return ""
     claude = result.get("claude")
@@ -109,6 +125,15 @@ class CodingJobStore:
         self.path = store.path
         with self._connect() as db:
             db.executescript(SCHEMA)
+            # Repair cached completion cards from older Sunny versions without
+            # contacting Dusk or emitting another completion notification.
+            rows = db.execute("SELECT job_id, branch, pr_url, tests FROM coding_jobs "
+                              "WHERE state = 'completed' AND pr_url IS NOT NULL").fetchall()
+            for row in rows:
+                result = {"tests": {"ran": row["tests"] in {"passed", "failed"},
+                                    "passed": row["tests"] == "passed"}}
+                summary = summary_of(result, state="completed", branch=row["branch"], pr_url=row["pr_url"])
+                db.execute("UPDATE coding_jobs SET summary = ? WHERE job_id = ?", (summary, row["job_id"]))
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -257,7 +282,10 @@ class CodingJobs:
         if "result" in remote:
             result = remote.get("result")
             fields["tests"] = tests_outcome(result)
-            fields["summary"] = summary_of(result) or None
+            fields["summary"] = summary_of(
+                result, state=state, branch=fields["branch"],
+                pr_url=remote.get("pr_url") or local.get("pr_url"), detail=fields["detail"],
+            ) or None
         if state in FINAL_STATES and not local.get("finished_at"):
             fields["finished_at"] = str(remote.get("updated_at") or _now())
         if state == "completed" and not (remote.get("pr_url") or local.get("pr_url")):
